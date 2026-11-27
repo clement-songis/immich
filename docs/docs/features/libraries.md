@@ -12,7 +12,7 @@ If an external asset is deleted from disk, Immich will move it to trash on resca
 
 :::caution
 
-If you add metadata to an external asset in any way (i.e. add it to an album or edit the description), that metadata is only stored inside Immich and will not be persisted to the external asset file. If you move an asset to another location within the library all such metadata will be lost upon rescan. This is because the asset is considered a new asset after the move. This is a known issue and will be fixed in a future release.
+If you add metadata to an external asset in any way (i.e. add it to an album or edit the description), that metadata is only stored inside Immich and will not be persisted to the external asset file. If you move an asset to another location within the library all such metadata will be lost upon rescan, because the asset is considered a new asset after the move, unless [move detection](#move-detection-experimental) is enabled.
 
 :::
 
@@ -80,6 +80,21 @@ ERROR [LibraryService] Library watcher for library c69faf55-f96d-4aa0-b83b-2d80c
 ```
 
 In rare cases, the library watcher can hang, preventing Immich from starting up. In this case, disable the library watcher in the configuration file. If the watcher is enabled from within Immich, the app must be started without the microservices. Disable the microservices in the Docker Compose file, start Immich, disable the library watcher in the admin settings, close Immich, re-enable the microservices, and then Immich can be started normally.
+
+### Move detection [EXPERIMENTAL]
+
+When move detection is enabled in the external library settings, Immich recognizes a file that was moved or renamed inside the same library by its content, and keeps its asset: albums, faces, favorites, descriptions and edits stay attached to it. This works with both library scans and automatic watching.
+
+To do so, Immich computes a SHA-1 hash of every file in the background. When the option is turned on, the files of all existing libraries are hashed, and new files are hashed after they are imported. Hashing reads each file once, which can take a long time for large libraries on network drives; it runs in the library job queue and does not delay scans.
+
+When a scan or the watcher finds a new file, Immich looks for an asset of the same library with the same size and hash. If the file of that asset is gone from disk, the asset is moved to the new path, brought back online, and restored from the trash if it was trashed because its file went missing. If the old file is still on disk, the new file is a copy and is imported as a separate asset.
+
+Limitations:
+
+- A file is only recognized once its old version has been hashed. A file moved before hashing finished is imported as a new asset.
+- A file that is edited and moved at the same time has a new hash and is imported as a new asset.
+- Only moves within the same library are detected.
+- With automatic watching, a deleted file sends its asset to the trash instead of removing it right away, so it can still be matched when the file shows up elsewhere.
 
 ### Nightly job
 
