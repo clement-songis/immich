@@ -7,6 +7,7 @@ import {
   ExifToolOptions,
   ReadTaskOptions,
   Tags,
+  WriteTags,
 } from 'exiftool-vendored';
 import geotz from 'geo-tz';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -216,11 +217,14 @@ export class MetadataRepository {
     return this.exiftool.extractBinaryTagToBuffer(tagName, path);
   }
 
-  async writeTags(path: string, tags: Partial<Tags>): Promise<void> {
+  async writeTags(path: string, tags: WriteTags): Promise<void> {
     // If exiftool assigns a field with ^= instead of =, empty values will be written too.
     // Since exiftool-vendored doesn't support an option for this, we append the ^ to the name of the tag instead.
     // https://exiftool.org/exiftool_pod.html#:~:text=is%20used%20to%20write%20an%20empty%20string
-    const tagsToWrite = Object.fromEntries(Object.entries(tags).map(([key, value]) => [`${key}^`, value]));
+    // null keeps the plain name, so the tag is deleted instead of set to an empty value.
+    const tagsToWrite = Object.fromEntries(
+      Object.entries(tags).map(([key, value]) => [value === null ? key : `${key}^`, value]),
+    );
     try {
       await this.exiftool.write(path, tagsToWrite);
     } catch (error) {

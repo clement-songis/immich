@@ -46,6 +46,19 @@ describe(MetadataRepository.name, () => {
       expect(fileContent).toEqual(expect.stringContaining('digiKam:TagsList'));
       expect(fileContent).toEqual(expect.stringContaining('<rdf:li/>'));
     });
+
+    it('should delete a tag passed as null', async () => {
+      const { sut } = setup();
+      const dir = mkdtempSync(join(tmpdir(), 'metadata-medium-write-tags'));
+      const sidecarFile = join(dir, 'sidecar.xmp');
+
+      await sut.writeTags(sidecarFile, { Description: 'my-description', Rating: 3 });
+      await sut.writeTags(sidecarFile, { Description: null });
+
+      const fileContent = readFileSync(sidecarFile).toString();
+      expect(fileContent).not.toEqual(expect.stringContaining('dc:description'));
+      expect(fileContent).toEqual(expect.stringContaining('xmp:Rating'));
+    });
   });
 
   it('should write tags', async () => {
