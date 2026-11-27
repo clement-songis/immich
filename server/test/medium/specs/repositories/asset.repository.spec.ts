@@ -694,7 +694,11 @@ describe(AssetRepository.name, () => {
         newExternalAsset('/reject/d.jpg', { isOffline: true, deletedAt }),
       ]);
 
-      await sut.setOffline([rejected.id, trashed.id, alreadyOffline.id], new Date(Date.now() + 60_000));
+      await sut.setOffline(
+        library.id,
+        [rejected.originalPath, trashed.originalPath, alreadyOffline.originalPath],
+        new Date(Date.now() + 60_000),
+      );
 
       await expect(sut.getById(kept.id)).resolves.toMatchObject({ isOffline: false, deletedAt: null });
       await expect(sut.getById(rejected.id)).resolves.toMatchObject({ isOffline: true, deletedAt: expect.any(Date) });
@@ -716,7 +720,7 @@ describe(AssetRepository.name, () => {
         originalPath: '/lib/a.jpg',
       });
 
-      await sut.setOffline([asset.id], new Date(Date.now() - 60_000));
+      await sut.setOffline(library.id, [asset.originalPath], new Date(Date.now() - 60_000));
 
       await expect(sut.getById(asset.id)).resolves.toMatchObject({ isOffline: false, deletedAt: null });
     });

@@ -91,3 +91,50 @@ where
   "id" = any ($1::uuid[])
   and "isExternal" = $2
   and "isOffline" = $3
+
+-- LibraryRepository.getMoveCandidates
+select
+  "asset"."id",
+  "asset"."originalPath",
+  "asset_content_hash"."checksum",
+  "asset_content_hash"."fileSize"
+from
+  "asset"
+  inner join "asset_content_hash" on "asset_content_hash"."assetId" = "asset"."id"
+where
+  "asset"."libraryId" = $1
+  and "asset"."isExternal" = $2
+  and "asset"."status" != $3
+  and "asset_content_hash"."fileModifiedAt" = "asset"."fileModifiedAt"
+  and "asset_content_hash"."fileSize" in ($4)
+order by
+  "asset"."isOffline" desc,
+  "asset"."originalPath"
+
+-- LibraryRepository.relinkAsset
+update "asset"
+set
+  "originalPath" = $1,
+  "originalFileName" = $2,
+  "checksum" = $3,
+  "fileModifiedAt" = $4,
+  "isOffline" = $5,
+  "deletedAt" = case
+    when "status" = 'trashed' then "deletedAt"
+  end
+where
+  "id" = $6
+  and "libraryId" = $7
+  and "originalPath" = $8
+  and "status" != $9
+  and not exists (
+    select
+      "existing"."id"
+    from
+      "asset" as "existing"
+    where
+      "existing"."libraryId" = $10
+      and "existing"."originalPath" = $11
+  )
+returning
+  "id"

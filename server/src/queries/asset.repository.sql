@@ -545,8 +545,9 @@ set
   "isOffline" = $1,
   "deletedAt" = coalesce("deletedAt", $2)
 where
-  "id" = any ($3::uuid[])
-  and "createdAt" < $4
+  "libraryId" = $3::uuid
+  and "originalPath" = any ($4::text[])
+  and "createdAt" < $5
 
 -- AssetRepository.setOnline
 update "asset"

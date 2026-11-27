@@ -9,6 +9,16 @@ import { AssetContentHashTable } from 'src/schema/tables/asset-content-hash.tabl
 import { LibraryTable } from 'src/schema/tables/library.table.js';
 import { anyUuid } from 'src/utils/database.js';
 
+export type RelinkAssetOptions = {
+  id: string;
+  libraryId: string;
+  fromPath: string;
+  originalPath: string;
+  originalFileName: string;
+  checksum: Buffer;
+  fileModifiedAt: Date;
+};
+
 @Injectable()
 export class LibraryRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
@@ -145,6 +155,63 @@ export class LibraryRepository {
       .where('isExternal', '=', true)
       .where('isOffline', '=', false)
       .execute();
+  }
+
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.NUMBER]] })
+  getMoveCandidates(libraryId: string, fileSizes: number[]) {
+    return this.db
+      .selectFrom('asset')
+      .innerJoin('asset_content_hash', 'asset_content_hash.assetId', 'asset.id')
+      .select(['asset.id', 'asset.originalPath', 'asset_content_hash.checksum', 'asset_content_hash.fileSize'])
+      .where('asset.libraryId', '=', libraryId)
+      .where('asset.isExternal', '=', true)
+      .where('asset.status', '!=', AssetStatus.Deleted)
+      .whereRef('asset_content_hash.fileModifiedAt', '=', 'asset.fileModifiedAt')
+      .where('asset_content_hash.fileSize', 'in', fileSizes)
+      .orderBy('asset.isOffline', 'desc')
+      .orderBy('asset.originalPath')
+      .execute();
+  }
+
+  @GenerateSql({
+    params: [
+      {
+        id: DummyValue.UUID,
+        libraryId: DummyValue.UUID,
+        fromPath: DummyValue.STRING,
+        originalPath: DummyValue.STRING,
+        originalFileName: DummyValue.STRING,
+        checksum: DummyValue.BUFFER,
+        fileModifiedAt: DummyValue.DATE,
+      },
+    ],
+  })
+  async relinkAsset({ id, libraryId, fromPath, ...values }: RelinkAssetOptions): Promise<boolean> {
+    const relinked = await this.db
+      .updateTable('asset')
+      .set((eb) => ({
+        ...values,
+        isOffline: false,
+        deletedAt: eb.case().when('status', '=', sql.lit(AssetStatus.Trashed)).then(eb.ref('deletedAt')).end(),
+      }))
+      .where('id', '=', id)
+      .where('libraryId', '=', libraryId)
+      .where('originalPath', '=', fromPath)
+      .where('status', '!=', AssetStatus.Deleted)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('asset as existing')
+              .select('existing.id')
+              .where('existing.libraryId', '=', libraryId)
+              .where('existing.originalPath', '=', values.originalPath),
+          ),
+        ),
+      )
+      .returning('id')
+      .executeTakeFirst();
+    return relinked !== undefined;
   }
 
   async upsertContentHashes(hashes: Insertable<AssetContentHashTable>[]) {

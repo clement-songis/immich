@@ -30,6 +30,7 @@ import {
 } from 'src/enum.js';
 import type { LibraryScanAsset } from 'src/repositories/asset.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
+import type { LibraryRepository } from 'src/repositories/library.repository.js';
 import type { WalkedFiles } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
 import { AssetContentHashTable } from 'src/schema/tables/asset-content-hash.table.js';
@@ -42,6 +43,8 @@ import { compareUtf8, requireAscending } from 'src/utils/ordered.js';
 
 const NO_FILES: WalkedFiles = { files: [], modified: [] };
 
+type MoveCandidate = Awaited<ReturnType<LibraryRepository['getMoveCandidates']>>[number];
+
 const changeOnDisk = (asset: LibraryScanAsset, modified: number): LibraryChange | undefined => {
   if (asset.isOffline) {
     return asset.status === AssetStatus.Deleted ? undefined : LibraryChange.Online;
@@ -52,6 +55,9 @@ const changeOnDisk = (asset: LibraryScanAsset, modified: number): LibraryChange 
 
 const changeWhenMissing = (asset: LibraryScanAsset): LibraryChange | undefined =>
   asset.isOffline ? undefined : LibraryChange.Offline;
+
+const assetItem = (change: LibraryChange, asset: LibraryScanAsset) =>
+  change === LibraryChange.Offline ? asset.originalPath : asset.id;
 
 export async function* diffLibrary(
   walk: AsyncIterable<WalkedFiles>,
@@ -104,7 +110,7 @@ export async function* diffLibrary(
             : changeWhenMissing(asset);
       if (change) {
         const items = pending[change];
-        items.push(order < 0 ? files[fileIndex] : asset.id);
+        items.push(order < 0 ? files[fileIndex] : assetItem(change, asset));
         if (items.length === JOBS_LIBRARY_PAGINATION_SIZE) {
           pending[change] = [];
           yield [change, items];
@@ -373,9 +379,19 @@ export class LibraryService extends BaseService {
       return JobStatus.Failed;
     }
 
+    let paths = job.paths;
+    if (config.moveDetection.enabled) {
+      const { relinkedIds, remainingPaths } = await this.relinkMovedFiles(library.id, paths);
+      paths = remainingPaths;
+      if (relinkedIds.length > 0) {
+        this.logger.log(`Relinked ${relinkedIds.length} moved file(s) in library ${library.id}`);
+        await this.jobRepository.queueAll(relinkedIds.map((id) => ({ name: JobName.SidecarCheck, data: { id } })));
+      }
+    }
+
     const assetImports: Insertable<AssetTable>[] = [];
     await Promise.all(
-      job.paths.map(async (path) => {
+      paths.map(async (path) => {
         try {
           const asset = await this.processEntity(path, library.ownerId, job.libraryId);
           assetImports.push(asset);
@@ -402,6 +418,76 @@ export class LibraryService extends BaseService {
     }
 
     return JobStatus.Success;
+  }
+
+  private async relinkMovedFiles(libraryId: string, paths: string[]) {
+    const files = await Promise.all(
+      paths.map(async (filePath) => {
+        const originalPath = path.normalize(filePath);
+        const stat = await this.storageRepository.stat(originalPath).catch(() => null);
+        return { filePath, originalPath, stat };
+      }),
+    );
+
+    const fileSizes = [...new Set(files.flatMap(({ stat }) => stat?.size ?? []))];
+    const candidates = fileSizes.length > 0 ? await this.libraryRepository.getMoveCandidates(libraryId, fileSizes) : [];
+
+    const relinkedIds = new Set<string>();
+    const remainingPaths: string[] = [];
+    for (const { filePath, originalPath, stat } of files) {
+      const sameSize = candidates.filter(({ id, fileSize }) => !relinkedIds.has(id) && fileSize === stat?.size);
+      const relinkedId =
+        stat && sameSize.length > 0
+          ? await this.relinkMovedFile(libraryId, originalPath, stat, sameSize).catch((error) => {
+              this.logger.warn(`Unable to check whether ${originalPath} was moved: ${error}`);
+            })
+          : undefined;
+
+      if (relinkedId) {
+        relinkedIds.add(relinkedId);
+      } else {
+        remainingPaths.push(filePath);
+      }
+    }
+
+    return { relinkedIds: [...relinkedIds], remainingPaths };
+  }
+
+  private async relinkMovedFile(
+    libraryId: string,
+    originalPath: string,
+    stat: { size: number; mtime: Date },
+    candidates: MoveCandidate[],
+  ) {
+    const checksum = await this.cryptoRepository.hashFile(originalPath);
+    for (const candidate of candidates) {
+      if (!candidate.checksum.equals(checksum)) {
+        continue;
+      }
+
+      if (await this.storageRepository.checkFileExists(candidate.originalPath)) {
+        continue;
+      }
+
+      const isRelinked = await this.libraryRepository.relinkAsset({
+        id: candidate.id,
+        libraryId,
+        fromPath: candidate.originalPath,
+        originalPath,
+        originalFileName: parse(originalPath).base,
+        checksum: this.cryptoRepository.hashSha1(`path:${originalPath}`),
+        fileModifiedAt: stat.mtime,
+      });
+      if (!isRelinked) {
+        continue;
+      }
+
+      await this.libraryRepository.upsertContentHashes([
+        { assetId: candidate.id, checksum, fileSize: stat.size, fileModifiedAt: stat.mtime },
+      ]);
+      this.logger.debug(`Relinked asset ${candidate.id} from ${candidate.originalPath} to ${originalPath}`);
+      return candidate.id;
+    }
   }
 
   private async validateImportPath(importPath: string): Promise<ValidateLibraryImportPathResponseDto> {
@@ -638,7 +724,7 @@ export class LibraryService extends BaseService {
           break;
         }
         case LibraryChange.Offline: {
-          await this.assetRepository.setOffline(items, startedAt);
+          await this.assetRepository.setOffline(library.id, items, startedAt);
           break;
         }
         case LibraryChange.Online: {
@@ -733,12 +819,17 @@ export class LibraryService extends BaseService {
   @OnJob({ name: JobName.LibraryRemoveAsset, queue: QueueName.Library })
   async handleAssetRemoval(job: JobOf<JobName.LibraryRemoveAsset>): Promise<JobStatus> {
     // This is only for handling file unlink events via the file watcher
+    const { library: config } = await this.getConfig({ withCache: true });
     this.logger.verbose(`Deleting asset(s) ${job.paths} from library ${job.libraryId}`);
     for (const assetPath of job.paths) {
       const asset = await this.assetRepository.getByLibraryIdAndOriginalPath(job.libraryId, assetPath);
-      if (asset) {
-        await this.assetRepository.remove(asset);
+      if (!asset) {
+        continue;
       }
+
+      await (config.moveDetection.enabled
+        ? this.assetRepository.updateAll([asset.id], { isOffline: true, deletedAt: asset.deletedAt ?? new Date() })
+        : this.assetRepository.remove(asset));
     }
 
     return JobStatus.Success;

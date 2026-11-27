@@ -1127,12 +1127,13 @@ export class AssetRepository {
     }
   }
 
-  @GenerateSql({ params: [[DummyValue.UUID], DummyValue.DATE] })
-  setOffline(ids: string[], createdBefore: Date): Promise<unknown> {
+  @GenerateSql({ params: [DummyValue.UUID, [DummyValue.STRING], DummyValue.DATE] })
+  setOffline(libraryId: string, originalPaths: string[], createdBefore: Date): Promise<unknown> {
     return this.db
       .updateTable('asset')
       .set((eb) => ({ isOffline: true, deletedAt: eb.fn.coalesce('deletedAt', eb.val(createdBefore)) }))
-      .where('id', '=', anyUuid(ids))
+      .where('libraryId', '=', asUuid(libraryId))
+      .where('originalPath', '=', sql<string>`any(${originalPaths}::text[])`)
       .where('createdAt', '<', createdBefore)
       .execute();
   }
