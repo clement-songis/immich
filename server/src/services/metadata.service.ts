@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ContainerDirectoryItem, ExifDateTime, Tags } from 'exiftool-vendored';
+import { ContainerDirectoryItem, ExifDateTime, Tags, WriteTags } from 'exiftool-vendored';
 import { Insertable } from 'kysely';
 import { isUndefined, omitBy, pick } from 'lodash-es';
 import { DateTime, Duration } from 'luxon';
@@ -39,6 +39,9 @@ import { Tasks } from 'src/utils/tasks.js';
 
 const POSTGRES_INT_MAX = 2_147_483_647;
 const POSTGRES_INT_MIN = -2_147_483_648;
+
+/** digiKam:PickLabel value for "accepted", the closest existing XMP convention to a favorite */
+const PICK_LABEL_ACCEPTED = 3;
 
 /** look for a date from these tags (in order) */
 export const EXIF_DATE_TAGS: Array<keyof ImmichTags> = [
@@ -403,6 +406,12 @@ export class MetadataService extends BaseService {
       tasks.push(() => this.applyTaggedFaces(asset, exifTags));
     }
 
+    // User data only comes from the file on first import: afterwards the database is authoritative,
+    // so a sidecar that is briefly out of date can't undo a change made in Immich.
+    if (metadata.sidecar.userData && !asset.metadataExtractedAt) {
+      tasks.push(() => this.applySidecarUserData(asset, exifTags));
+    }
+
     await tasks.all();
 
     if (exifData.livePhotoCID) {
@@ -480,6 +489,33 @@ export class MetadataService extends BaseService {
     await this.jobRepository.queue({ name: JobName.SidecarWrite, data: { id: assetId } });
   }
 
+  @OnEvent({ name: 'AssetUserDataUpdate' })
+  async handleAssetUserDataUpdate({ assetIds = [] }: ArgOf<'AssetUserDataUpdate'>) {
+    const { metadata } = await this.getConfig({ withCache: true });
+    if (!metadata.sidecar.userData) {
+      return;
+    }
+
+    const ids = new Set(assetIds);
+    await this.jobRepository.queueAll([...ids].map((id) => ({ name: JobName.SidecarWrite, data: { id } })));
+  }
+
+  @OnJob({ name: JobName.SidecarWriteQueueAll, queue: QueueName.Sidecar })
+  async handleQueueSidecarWrite(): Promise<JobStatus> {
+    const { metadata } = await this.getConfig({ withCache: false });
+    if (!metadata.sidecar.userData) {
+      return JobStatus.Skipped;
+    }
+
+    for await (const assets of batched(this.assetJobRepository.streamForSidecar(true))) {
+      await this.jobRepository.queueAll(
+        assets.map((asset) => ({ name: JobName.SidecarWrite, data: { id: asset.id } })),
+      );
+    }
+
+    return JobStatus.Success;
+  }
+
   @OnJob({ name: JobName.SidecarWrite, queue: QueueName.Sidecar })
   async handleSidecarWrite(job: JobOf<JobName.SidecarWrite>): Promise<JobStatus> {
     const { id } = job;
@@ -506,6 +542,9 @@ export class MetadataService extends BaseService {
       lockedProperties,
     );
 
+    const { metadata } = await this.getConfig({ withCache: true });
+    const userData = metadata.sidecar.userData ? await this.getSidecarUserData(asset, sidecarFile?.path) : {};
+
     const exif = omitBy(
       <Tags>{
         Description: description,
@@ -515,6 +554,7 @@ export class MetadataService extends BaseService {
         GPSLongitude: longitude,
         Rating: rating,
         TagsList: tags,
+        ...userData,
       },
       isUndefined,
     );
@@ -532,6 +572,30 @@ export class MetadataService extends BaseService {
     await this.assetRepository.unlockProperties(asset.id, lockedProperties);
 
     return JobStatus.Success;
+  }
+
+  private async getSidecarUserData(
+    asset: { isFavorite: boolean },
+    sidecarPath: string | undefined,
+  ): Promise<WriteTags> {
+    const current = sidecarPath ? await this.metadataRepository.readTags(sidecarPath) : ({} as ImmichTags);
+
+    const userData: WriteTags = {};
+
+    if (asset.isFavorite) {
+      userData.PickLabel = PICK_LABEL_ACCEPTED;
+    } else if (current.PickLabel === PICK_LABEL_ACCEPTED) {
+      // other pick labels (rejected, pending) belong to digiKam and are left alone
+      userData.PickLabel = null;
+    }
+
+    return userData;
+  }
+
+  private async applySidecarUserData(asset: { id: string }, tags: ImmichTags) {
+    if (tags.PickLabel === PICK_LABEL_ACCEPTED) {
+      await this.assetRepository.update({ id: asset.id, isFavorite: true });
+    }
   }
 
   private getSidecarCandidates({ files, originalPath }: { files: AssetFile[]; originalPath: string }) {

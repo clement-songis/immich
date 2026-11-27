@@ -55,6 +55,8 @@ type EventMap = {
   AssetDelete: [{ assetId: string; userId: string }];
   AssetMetadataExtracted: [{ assetId: string; userId: string; source?: JobSource }];
   AssetOcrExtracted: [{ assetId: string; userId: string }];
+  /** data kept in sidecars changed (e.g. a favorite); ignored unless sidecar write-back is enabled */
+  AssetUserDataUpdate: [{ assetIds?: string[] }];
 
   // asset bulk events
   AssetTrashAll: [{ assetIds: string[]; userId: string }];

@@ -134,6 +134,9 @@ export class AssetService extends BaseService {
 
     if (!wroteMetadata) {
       this.websocketRepository.clientSend('on_asset_update', auth.user.id, mapAsset(asset, { auth }));
+      if (rest.isFavorite !== undefined) {
+        await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: [id] });
+      }
     }
 
     return this.get(auth, id) as Promise<AssetResponseDto>;
@@ -207,6 +210,10 @@ export class AssetService extends BaseService {
     if (shouldWriteSidecar) {
       await this.jobRepository.queueAll(ids.map((id) => ({ name: JobName.SidecarWrite, data: { id } })));
     } else {
+      if (isFavorite !== undefined) {
+        await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: ids });
+      }
+
       const assets = await this.assetRepository.getByIds(ids);
       for (const asset of assets) {
         this.websocketRepository.clientSend('on_asset_update', auth.user.id, mapAsset(asset, { auth }));

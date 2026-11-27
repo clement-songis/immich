@@ -134,6 +134,7 @@ export const IMMICH_TAGS = [
   'MotionPhoto',
   'MotionPhotoVideo',
   'Orientation',
+  'PickLabel',
   'ProfileDescription',
   'ProjectionType',
   'Rating',

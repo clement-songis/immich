@@ -30,6 +30,10 @@ const asJobItem = (dto: JobCreateDto): JobItem => {
       return { name: JobName.MemoryGenerate };
     }
 
+    case ManualJobName.SidecarWriteAll: {
+      return { name: JobName.SidecarWriteQueueAll };
+    }
+
     case ManualJobName.BackupDatabase: {
       return { name: JobName.DatabaseBackup };
     }

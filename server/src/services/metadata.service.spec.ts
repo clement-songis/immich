@@ -66,6 +66,8 @@ const makeFaceTags = (
   },
 });
 
+const userDataConfig = () => ({ metadata: { faces: { import: false }, sidecar: { userData: true } } });
+
 const emptyPackets = {
   totalDuration: 0,
   packetCount: 0,
@@ -2249,6 +2251,158 @@ describe(MetadataService.name, () => {
       await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Success);
       expect(mocks.metadata.writeTags).toHaveBeenCalledWith(asset.files[0].path, { Rating: 0 });
       expect(mocks.asset.unlockProperties).toHaveBeenCalledWith(asset.id, ['rating']);
+    });
+  });
+
+  describe('sidecar user data', () => {
+    beforeEach(() => {
+      const time = new Date('2022-01-01T00:00:00.000Z');
+      mocks.storage.stat.mockResolvedValue({
+        size: 123_456,
+        mtime: time,
+        mtimeMs: time.valueOf(),
+        birthtimeMs: time.valueOf(),
+      } as Stats);
+    });
+
+    describe('handleSidecarWrite', () => {
+      it('should not touch user data when disabled', async () => {
+        const asset = AssetFactory.from({ isFavorite: true }).file({ type: AssetFileType.Sidecar }).exif().build();
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue(['rating']);
+        mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+
+        await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.metadata.readTags).not.toHaveBeenCalled();
+        expect(mocks.metadata.writeTags).toHaveBeenCalledWith(asset.files[0].path, { Rating: asset.exifInfo.rating });
+      });
+
+      it('should write the favorite flag', async () => {
+        const asset = AssetFactory.from({ isFavorite: true }).file({ type: AssetFileType.Sidecar }).exif().build();
+
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
+        mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+        mocks.metadata.readTags.mockReset();
+        mocks.metadata.readTags.mockResolvedValue({});
+
+        await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.metadata.writeTags).toHaveBeenCalledWith(asset.files[0].path, { PickLabel: 3 });
+      });
+
+      it('should clear a stale favorite flag', async () => {
+        const asset = AssetFactory.from({ isFavorite: false }).file({ type: AssetFileType.Sidecar }).exif().build();
+
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
+        mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+        mocks.metadata.readTags.mockReset();
+        mocks.metadata.readTags.mockResolvedValue({ PickLabel: 3 });
+
+        await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.metadata.readTags).toHaveBeenCalledWith(asset.files[0].path);
+        expect(mocks.metadata.writeTags).toHaveBeenCalledWith(asset.files[0].path, { PickLabel: null });
+      });
+
+      it('should leave other pick labels alone', async () => {
+        const asset = AssetFactory.from({ isFavorite: false }).file({ type: AssetFileType.Sidecar }).exif().build();
+
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
+        mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+        mocks.metadata.readTags.mockReset();
+        mocks.metadata.readTags.mockResolvedValue({ PickLabel: 1 });
+
+        await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Skipped);
+
+        expect(mocks.metadata.writeTags).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('handleMetadataExtraction', () => {
+      it('should restore the favorite flag on first import', async () => {
+        const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mockReadTags({}, { PickLabel: 3 });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        expect(mocks.asset.update).toHaveBeenCalledWith({ id: asset.id, isFavorite: true });
+      });
+
+      it('should ignore other pick labels', async () => {
+        const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mockReadTags({}, { PickLabel: 1 });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ isFavorite: true }));
+      });
+
+      it('should not restore user data after the first import', async () => {
+        const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(
+          getForMetadataExtraction(asset, { metadataExtractedAt: new Date() }),
+        );
+        mockReadTags({}, { PickLabel: 3 });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ isFavorite: true }));
+      });
+
+      it('should not restore user data when disabled', async () => {
+        const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mockReadTags({}, { PickLabel: 3 });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ isFavorite: true }));
+      });
+    });
+
+    describe('handleAssetUserDataUpdate', () => {
+      it('should do nothing when disabled', async () => {
+        await sut.handleAssetUserDataUpdate({ assetIds: ['asset-1'] });
+
+        expect(mocks.job.queueAll).not.toHaveBeenCalled();
+      });
+
+      it('should queue a sidecar write for every affected asset', async () => {
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+
+        await sut.handleAssetUserDataUpdate({ assetIds: ['asset-1', 'asset-2', 'asset-1'] });
+
+        expect(mocks.job.queueAll).toHaveBeenCalledWith([
+          { name: JobName.SidecarWrite, data: { id: 'asset-1' } },
+          { name: JobName.SidecarWrite, data: { id: 'asset-2' } },
+        ]);
+      });
+    });
+
+    describe('handleQueueSidecarWrite', () => {
+      it('should skip when disabled', async () => {
+        await expect(sut.handleQueueSidecarWrite()).resolves.toBe(JobStatus.Skipped);
+        expect(mocks.assetJob.streamForSidecar).not.toHaveBeenCalled();
+      });
+
+      it('should queue a sidecar write for all assets', async () => {
+        const asset = AssetFactory.create();
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.streamForSidecar.mockReturnValue(makeStream([asset]));
+
+        await expect(sut.handleQueueSidecarWrite()).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.assetJob.streamForSidecar).toHaveBeenCalledWith(true);
+        expect(mocks.job.queueAll).toHaveBeenCalledWith([{ name: JobName.SidecarWrite, data: { id: asset.id } }]);
+      });
     });
   });
 

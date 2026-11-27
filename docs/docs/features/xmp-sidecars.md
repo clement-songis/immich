@@ -26,6 +26,17 @@ Immich automatically queues a Sidecar Write job after editing the description, r
 All other fields (e.g. `Creator`, `Source`, IPTC, Lightroom edits) remain in the `.xmp` file and are **not searchable** in Immich.
 :::
 
+## User data
+
+By default, data added in Immich only lives in the database. Enable **Keep user data in sidecars** (Administration > Settings > Metadata, or `metadata.sidecar.userData` in the [config file](/install/config-file)) to also keep it in the sidecar, so that a file which is renamed, moved or imported again brings it back with it.
+
+- The sidecar is updated whenever this data changes. To write the sidecars of assets that already exist, run the **Write user data to all sidecars** job from Administration > Jobs > Create job.
+- Unless stated otherwise below, the data is restored only the first time a file is imported. Afterwards the database is the reference, so a change made in Immich is never undone by an older sidecar.
+
+### Favorites
+
+A favorite is written as `digiKam:PickLabel` = `3` ("accepted"). Immich only removes a pick label of `3`; other pick labels ("rejected", "pending") are left alone.
+
 ## File naming rules
 
 A sidecar must share the base name of the media file:

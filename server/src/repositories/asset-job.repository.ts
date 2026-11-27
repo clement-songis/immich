@@ -41,7 +41,7 @@ export class AssetJobRepository {
     return this.db
       .selectFrom('asset')
       .where('asset.id', '=', asUuid(id))
-      .select(['id', 'originalPath'])
+      .select(['id', 'originalPath', 'ownerId', 'isFavorite'])
       .select((eb) => withFiles(eb, AssetFileType.Sidecar))
       .$call(withExifInner)
       .limit(1)
@@ -152,6 +152,8 @@ export class AssetJobRepository {
       .select((eb) => withFiles(eb, AssetFileType.Sidecar))
       .innerJoin('user', 'user.id', 'asset.ownerId')
       .select(['user.clusterGroupId'])
+      .leftJoin('asset_job_status', 'asset_job_status.assetId', 'asset.id')
+      .select(['asset_job_status.metadataExtractedAt'])
       .where('asset.id', '=', id)
       .executeTakeFirst();
   }
