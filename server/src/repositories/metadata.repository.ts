@@ -30,6 +30,7 @@ interface ImmichTagOverrides {
   EmbeddedVideoFile?: BinaryField;
   MotionPhotoVideo?: BinaryField;
   TagsList?: StringOrNumber[];
+  CatalogSets?: StringOrNumber | StringOrNumber[];
   HierarchicalSubject?: StringOrNumber[];
   Keywords?: StringOrNumber | StringOrNumber[];
   ISO?: number | number[];
@@ -88,6 +89,7 @@ export const IMMICH_TAGS = [
   'BurstID',
   'BurstUUID',
   'CameraBurstID',
+  'CatalogSets',
   'ColorBitDepth',
   'ColorSpace',
   'ComponentBitDepth',
@@ -133,6 +135,7 @@ export const IMMICH_TAGS = [
   'MotionPhoto',
   'MotionPhotoVideo',
   'Orientation',
+  'PickLabel',
   'ProfileDescription',
   'ProjectionType',
   'Rating',
@@ -220,7 +223,10 @@ export class MetadataRepository {
     // If exiftool assigns a field with ^= instead of =, empty values will be written too.
     // Since exiftool-vendored doesn't support an option for this, we append the ^ to the name of the tag instead.
     // https://exiftool.org/exiftool_pod.html#:~:text=is%20used%20to%20write%20an%20empty%20string
-    const tagsToWrite = Object.fromEntries(Object.entries(tags).map(([key, value]) => [`${key}^`, value]));
+    // null keeps the plain name, so the tag is deleted instead of set to an empty value.
+    const tagsToWrite = Object.fromEntries(
+      Object.entries(tags).map(([key, value]) => [value === null ? key : `${key}^`, value]),
+    );
     try {
       await this.exiftool.write(path, tagsToWrite);
     } catch (error) {

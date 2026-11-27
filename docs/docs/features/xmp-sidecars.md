@@ -26,6 +26,22 @@ Immich automatically queues a Sidecar Write job after editing the description, r
 All other fields (e.g. `Creator`, `Source`, IPTC, Lightroom edits) remain in the `.xmp` file and are **not searchable** in Immich.
 :::
 
+## Albums, people and favorites
+
+By default albums, people and favorites only live in the database. Enable **Keep albums, people and favorites in sidecars** (Administration > Settings > Metadata, or `metadata.sidecar.userData` in the [config file](/install/config-file)) to also keep them in the sidecar, so that a file which is renamed, moved or imported again brings them back with it.
+
+| Data          | Written to XMP                                   | Read from XMP                     |
+| ------------- | ------------------------------------------------ | --------------------------------- |
+| **Albums**    | `mediapro:CatalogSets` (names of albums you own) | Same, on the file's first import  |
+| **People**    | `mwg-rs:RegionInfo` (named faces, MWG regions)   | Same, every time metadata is read |
+| **Favorites** | `digiKam:PickLabel` = `3` ("accepted")           | Same, on the file's first import  |
+
+- The sidecar is updated whenever an album, a face, a person's name or a favorite changes. To write the sidecars of assets that already exist, run the **Write albums, people and favorites to all sidecars** job from Administration > Jobs > Create job.
+- Albums and favorites are restored only the first time a file is imported. Afterwards the database is the reference, so removing an asset from an album in Immich is never undone by an older sidecar.
+- Albums are matched by name among the albums the owner owns, and created when missing. Shared albums owned by someone else are not written.
+- People require **Enable face import** as well: without it Immich never reads the regions of a file, so it leaves them untouched. Regions without a name, set by other applications, are kept.
+- Immich only removes a `digiKam:PickLabel` of `3`; other pick labels ("rejected", "pending") are left alone.
+
 ## File naming rules
 
 A sidecar must share the base name of the media file:

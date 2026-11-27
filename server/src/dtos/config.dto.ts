@@ -288,6 +288,9 @@ const AdminConfigSchemaWithVisibility = z
     metadata: z
       .object({
         faces: z.object({ import: configBool.describe('Import') }).meta({ id: 'AdminConfigFacesDto' }),
+        sidecar: z
+          .object({ userData: configBool.describe('Keep albums, people and favorites in XMP sidecars') })
+          .meta({ id: 'AdminConfigSidecarDto' }),
       })
       .meta({ id: 'AdminConfigMetadataDto' }),
     oauth: z
@@ -729,6 +732,9 @@ export const defaults = Object.freeze<SystemConfig>({
   metadata: {
     faces: {
       import: false,
+    },
+    sidecar: {
+      userData: false,
     },
   },
   oauth: {

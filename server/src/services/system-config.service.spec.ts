@@ -109,6 +109,9 @@ const updatedConfig = Object.freeze<SystemConfig>({
     faces: {
       import: false,
     },
+    sidecar: {
+      userData: false,
+    },
   },
   machineLearning: {
     enabled: true,

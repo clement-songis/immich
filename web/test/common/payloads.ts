@@ -234,7 +234,7 @@ const adminConfig = (overrides: Partial<ResponseOf<'getAdminConfig'>> = {}): Res
     darkStyle: 'https://tiles.immich.cloud/v1/style/dark.json',
   },
   reverseGeocoding: { enabled: true },
-  metadata: { faces: { import: false } },
+  metadata: { faces: { import: false }, sidecar: { userData: false } },
   oauth: {
     autoLaunch: false,
     autoRegister: true,

@@ -17,6 +17,7 @@
     { title: $t('admin.memory_cleanup_job'), value: ManualJobName.MemoryCleanup },
     { title: $t('admin.memory_generate_job'), value: ManualJobName.MemoryCreate },
     { title: $t('admin.backup_database'), value: ManualJobName.BackupDatabase },
+    { title: $t('admin.sidecar_write_all_job'), value: ManualJobName.SidecarWriteAll },
     {
       title: $t('admin.maintenance_integrity_missing_file_job'),
       value: ManualJobName.IntegrityMissingFiles,
