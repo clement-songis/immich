@@ -149,6 +149,10 @@ export class StorageCore {
     return originalPath.startsWith(StorageCore.getBaseFolder(StorageFolder.EncodedVideo));
   }
 
+  static isLibraryPath(originalPath: string) {
+    return originalPath.startsWith(StorageCore.getBaseFolder(StorageFolder.Library) + '/');
+  }
+
   static isImmichPath(path: string) {
     const resolvedPath = resolve(path);
     const resolvedAppMediaLocation = StorageCore.getMediaLocation();

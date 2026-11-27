@@ -19786,6 +19786,9 @@
       },
       "AdminConfigLibraryDto": {
         "properties": {
+          "internalSync": {
+            "$ref": "#/components/schemas/AdminConfigLibraryInternalSyncDto"
+          },
           "scan": {
             "$ref": "#/components/schemas/AdminConfigLibraryScanDto"
           },
@@ -19794,8 +19797,21 @@
           }
         },
         "required": [
+          "internalSync",
           "scan",
           "watch"
+        ],
+        "type": "object"
+      },
+      "AdminConfigLibraryInternalSyncDto": {
+        "properties": {
+          "enabled": {
+            "description": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
@@ -23652,6 +23668,8 @@
           "LibrarySyncFilesQueueAll",
           "LibrarySyncFiles",
           "LibraryScanQueueAll",
+          "InternalLibrarySync",
+          "InternalLibrarySyncFiles",
           "HlsSessionCleanup",
           "MemoryCleanup",
           "MemoryGenerate",

@@ -47,6 +47,20 @@
         </SettingAccordion>
 
         <SettingAccordion
+          key="library-internal-sync"
+          title={$t('admin.library_internal_sync_settings')}
+          subtitle={$t('admin.library_internal_sync_settings_description')}
+        >
+          <div class="ms-4 mt-4 flex flex-col gap-4">
+            <SettingSwitch
+              title={$t('admin.library_internal_sync_enable_description')}
+              {disabled}
+              bind:checked={configToEdit.library.internalSync.enabled}
+            />
+          </div>
+        </SettingAccordion>
+
+        <SettingAccordion
           key="library-scanning"
           title={$t('admin.library_scanning')}
           subtitle={$t('admin.library_scanning_description')}

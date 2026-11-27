@@ -244,6 +244,11 @@ export interface ILibraryFileJob {
   paths: string[];
 }
 
+export interface IInternalLibraryFileJob {
+  paths: string[];
+  delay?: number;
+}
+
 export interface IDeleteFilesJob extends IBaseJob {
   files: Array<string | null | undefined>;
 }
@@ -415,6 +420,8 @@ export type JobItem =
   | { name: JobName.LibraryDelete; data: IEntityJob }
   | { name: JobName.LibraryScanQueueAll; data?: IBaseJob }
   | { name: JobName.LibraryDeleteCheck; data: IBaseJob }
+  | { name: JobName.InternalLibrarySync; data?: IBaseJob }
+  | { name: JobName.InternalLibrarySyncFiles; data: IInternalLibraryFileJob }
 
   // Notification
   | { name: JobName.SendMail; data: IEmailJob }

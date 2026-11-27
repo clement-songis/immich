@@ -84,6 +84,17 @@ The Facial Recognition Concurrency value cannot be changed because
 
 External libraries can automatically import changed files without a full rescan. It will import the file whenever the operating system reports a file change. If your photos are mounted over the network, this does not work.
 
+### Internal library sync [EXPERIMENTAL]
+
+Keeps the internal library in step with changes that other tools make to the files under `library/<storage label>/`, for example a file share or a sync client that exposes a user's photos folder. When enabled:
+
+- New photos and videos are imported, and edited files are re-processed.
+- A moved or renamed file keeps its asset, matched by checksum, so albums, faces, favorites and edits survive. A copy of a file that is still in place is not imported again.
+- Deleting a file moves its asset to the trash, 30 seconds later so that moves are not mistaken for deletions. Putting the file back restores the asset.
+- The [storage template](/administration/storage-template) only files new uploads and no longer moves files that are already in the library.
+
+The folder is watched by the server and fully compared with the database when the feature is enabled and on each [periodic scan](#periodic-scanning). Like library watching, this relies on the operating system reporting file changes, which does not work over most network mounts; the periodic scan catches up in that case. Imported files count towards the user's storage usage but are not refused when it exceeds their quota. Hidden files and folders are ignored.
+
 ### Periodic scanning
 
 You can define a custom interval for the trigger external library rescan under Administration -> Settings -> Library.  

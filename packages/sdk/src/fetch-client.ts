@@ -184,6 +184,10 @@ export type AdminConfigJobDto = {
     videoConversion: AdminConfigJobSettingsDto;
     workflow: AdminConfigJobSettingsDto;
 };
+export type AdminConfigLibraryInternalSyncDto = {
+    /** Enabled */
+    enabled: boolean;
+};
 export type AdminConfigLibraryScanDto = {
     /** Cron expression */
     cronExpression: string;
@@ -195,6 +199,7 @@ export type AdminConfigLibraryWatchDto = {
     enabled: boolean;
 };
 export type AdminConfigLibraryDto = {
+    internalSync: AdminConfigLibraryInternalSyncDto;
     scan: AdminConfigLibraryScanDto;
     watch: AdminConfigLibraryWatchDto;
 };
@@ -8772,6 +8777,8 @@ export enum JobName {
     LibrarySyncFilesQueueAll = "LibrarySyncFilesQueueAll",
     LibrarySyncFiles = "LibrarySyncFiles",
     LibraryScanQueueAll = "LibraryScanQueueAll",
+    InternalLibrarySync = "InternalLibrarySync",
+    InternalLibrarySyncFiles = "InternalLibrarySyncFiles",
     HlsSessionCleanup = "HlsSessionCleanup",
     MemoryCleanup = "MemoryCleanup",
     MemoryGenerate = "MemoryGenerate",

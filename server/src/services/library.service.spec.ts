@@ -849,6 +849,16 @@ describe(LibraryService.name, () => {
       expect(mocks.job.queueAll.mock.calls).toEqual([
         [[{ name: JobName.LibrarySyncFilesQueueAll, data: { id: library.id } }]],
       ]);
+      expect(mocks.job.queue).not.toHaveBeenCalledWith({ name: JobName.InternalLibrarySync });
+    });
+
+    it('should also sync the internal library when enabled', async () => {
+      mocks.library.getAll.mockResolvedValue([]);
+      mocks.systemMetadata.get.mockResolvedValue({ library: { internalSync: { enabled: true } } });
+
+      await expect(sut.handleQueueScanAll()).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.InternalLibrarySync });
     });
   });
 
