@@ -193,6 +193,7 @@ describe(AssetService.name, () => {
         authStub.admin.user.id,
         expect.objectContaining({ id: asset.id }),
       );
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetUserDataUpdate', { assetIds: [asset.id] });
     });
 
     it('should update the exif description', async () => {
@@ -398,6 +399,17 @@ describe(AssetService.name, () => {
       expect(mocks.asset.updateAll).toHaveBeenCalledWith(['asset-1', 'asset-2'], {
         visibility: AssetVisibility.Archive,
       });
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('AssetUserDataUpdate', expect.anything());
+    });
+
+    it('should refresh sidecars of assets whose favorite changed', async () => {
+      const auth = AuthFactory.create();
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set(['asset-1', 'asset-2']));
+      mocks.asset.getByIds.mockResolvedValue([]);
+
+      await sut.updateAll(auth, { ids: ['asset-1', 'asset-2'], isFavorite: false });
+
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetUserDataUpdate', { assetIds: ['asset-1', 'asset-2'] });
     });
 
     it('should emit a websocket event if a sidecar write is not necessary', async () => {

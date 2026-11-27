@@ -424,6 +424,19 @@ describe(AlbumService.name, () => {
         { id: album.id, albumName: 'new album name' },
         owner.id,
       );
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetUserDataUpdate', { albumId: album.id });
+    });
+
+    it('should not refresh sidecars when the album keeps its name', async () => {
+      const album = AlbumFactory.create();
+      const { user: owner } = album.albumUsers.find(({ role }) => role === AlbumUserRole.Owner)!;
+      mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set([album.id]));
+      mocks.album.getById.mockResolvedValue(getForAlbum(album));
+      mocks.album.update.mockResolvedValue(getForAlbum(album));
+
+      await sut.update(AuthFactory.create(owner), album.id, { albumName: album.albumName, description: 'new' });
+
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('AssetUserDataUpdate', expect.anything());
     });
   });
 
@@ -459,6 +472,8 @@ describe(AlbumService.name, () => {
 
       expect(mocks.album.delete).toHaveBeenCalledTimes(1);
       expect(mocks.album.delete).toHaveBeenCalledWith(album.id);
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetUserDataUpdate', { albumId: album.id });
+      expect(mocks.event.emit.mock.invocationCallOrder[0]).toBeLessThan(mocks.album.delete.mock.invocationCallOrder[0]);
     });
   });
 

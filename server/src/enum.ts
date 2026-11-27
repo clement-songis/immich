@@ -477,6 +477,7 @@ export enum ManualJobName {
   MemoryCleanup = 'memory-cleanup',
   MemoryCreate = 'memory-create',
   BackupDatabase = 'backup-database',
+  SidecarWriteAll = 'sidecar-write-all',
   IntegrityMissingFiles = `integrity-missing-files`,
   IntegrityUntrackedFiles = `integrity-untracked-files`,
   IntegrityChecksumFiles = `integrity-checksum-mismatch`,
@@ -949,6 +950,7 @@ export enum JobName {
   SidecarQueueAll = 'SidecarQueueAll',
   SidecarCheck = 'SidecarCheck',
   SidecarWrite = 'SidecarWrite',
+  SidecarWriteQueueAll = 'SidecarWriteQueueAll',
 
   SmartSearchQueueAll = 'SmartSearchQueueAll',
   SmartSearch = 'SmartSearch',
@@ -1029,6 +1031,7 @@ export enum DatabaseLock {
   BackupDatabase = 42,
   MaintenanceOperation = 621,
   MemoryCreation = 777,
+  SidecarAlbumRestore = 778,
   IntegrityCheck = 67,
   VersionCheck = 800,
   HlsSessionCleanup = 850,

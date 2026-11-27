@@ -149,6 +149,7 @@ export class AlbumService extends BaseService {
         throw new BadRequestException('Invalid album thumbnail');
       }
     }
+    const isRenamed = dto.albumName !== undefined && dto.albumName !== album.albumName;
     const updatedAlbum = await this.albumRepository.update(
       album.id,
       {
@@ -161,12 +162,17 @@ export class AlbumService extends BaseService {
       },
       auth.user.id,
     );
+    if (isRenamed) {
+      await this.eventRepository.emit('AssetUserDataUpdate', { albumId: id });
+    }
 
     return this.mapWithMetadata(updatedAlbum);
   }
 
   async delete(auth: AuthDto, id: string): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.AlbumDelete, ids: [id] });
+    // resolved before the delete, while the album still lists its assets
+    await this.eventRepository.emit('AssetUserDataUpdate', { albumId: id });
     await this.albumRepository.delete(id);
   }
 
@@ -195,6 +201,9 @@ export class AlbumService extends BaseService {
       const userIds = album.albumUsers.map(({ user }) => user.id);
       const recipientIds = userIds.filter((userId) => userId !== auth.user.id);
       await this.eventRepository.emit('AlbumUpdate', { id, userIds, recipientIds });
+      await this.eventRepository.emit('AssetUserDataUpdate', {
+        assetIds: results.filter(({ success }) => success).map(({ id }) => id),
+      });
     }
 
     return results;
@@ -255,6 +264,11 @@ export class AlbumService extends BaseService {
     for (const event of events) {
       await this.eventRepository.emit('AlbumUpdate', event);
     }
+    if (albumAssetValues.length > 0) {
+      await this.eventRepository.emit('AssetUserDataUpdate', {
+        assetIds: [...new Set(albumAssetValues.map(({ assetId }) => assetId))],
+      });
+    }
 
     return results;
   }
@@ -280,6 +294,7 @@ export class AlbumService extends BaseService {
         userIds: album.albumUsers.map(({ user }) => user.id),
         recipientIds: [],
       });
+      await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: removedIds });
     }
 
     return results;

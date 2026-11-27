@@ -21,6 +21,8 @@ limit
 select
   "id",
   "originalPath",
+  "ownerId",
+  "isFavorite",
   (
     select
       coalesce(json_agg(agg), '[]')
@@ -437,10 +439,12 @@ select
           and "asset_file"."type" = $2
       ) as agg
   ) as "files",
-  "user"."clusterGroupId"
+  "user"."clusterGroupId",
+  "asset_job_status"."metadataExtractedAt"
 from
   "asset"
   inner join "user" on "user"."id" = "asset"."ownerId"
+  left join "asset_job_status" on "asset_job_status"."assetId" = "asset"."id"
 where
   "asset"."id" = $3
 

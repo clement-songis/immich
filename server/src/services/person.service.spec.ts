@@ -306,6 +306,7 @@ describe(PersonService.name, () => {
         name: 'Person 1',
       });
       expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetUserDataUpdate', { personGroupIds: [person.personGroupId] });
     });
 
     it("should update another user's person when userId is provided", async () => {

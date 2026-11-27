@@ -266,8 +266,13 @@ export type AdminConfigFacesDto = {
     /** Import */
     "import": boolean;
 };
+export type AdminConfigSidecarDto = {
+    /** Keep albums, people and favorites in XMP sidecars */
+    userData: boolean;
+};
 export type AdminConfigMetadataDto = {
     faces: AdminConfigFacesDto;
+    sidecar: AdminConfigSidecarDto;
 };
 export type AdminConfigNewVersionCheckDto = {
     channel: ReleaseChannel;
@@ -8552,6 +8557,7 @@ export enum ManualJobName {
     MemoryCleanup = "memory-cleanup",
     MemoryCreate = "memory-create",
     BackupDatabase = "backup-database",
+    SidecarWriteAll = "sidecar-write-all",
     IntegrityMissingFiles = "integrity-missing-files",
     IntegrityUntrackedFiles = "integrity-untracked-files",
     IntegrityChecksumMismatch = "integrity-checksum-mismatch",
@@ -8676,6 +8682,7 @@ export enum JobName {
     SidecarQueueAll = "SidecarQueueAll",
     SidecarCheck = "SidecarCheck",
     SidecarWrite = "SidecarWrite",
+    SidecarWriteQueueAll = "SidecarWriteQueueAll",
     SmartSearchQueueAll = "SmartSearchQueueAll",
     SmartSearch = "SmartSearch",
     StorageTemplateMigration = "StorageTemplateMigration",

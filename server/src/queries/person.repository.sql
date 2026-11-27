@@ -765,6 +765,7 @@ where
 -- PersonRepository.getFaceForFacialRecognitionJob
 select
   "asset_face"."id",
+  "asset_face"."assetId",
   "asset_face"."personGroupId",
   "asset_face"."sourceType",
   (

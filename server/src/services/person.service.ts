@@ -98,6 +98,7 @@ export class PersonService extends BaseService {
     const person = await this.findOrFail(auth, personGroupId);
 
     const result: PersonResponseDto[] = [];
+    const changedAssetIds = new Set<string>();
     const changeFeaturePhoto = new Map<string, PersonId>();
     for (const data of dto.data) {
       const faces = await this.personRepository.getFacesByIds(
@@ -120,12 +121,16 @@ export class PersonService extends BaseService {
         }
 
         await this.personRepository.reassignFace(face.id, person.personGroupId);
+        changedAssetIds.add(face.assetId);
       }
 
       result.push(mapPerson(person));
     }
     if (changeFeaturePhoto.size > 0) {
       await this.createNewFeaturePhoto(changeFeaturePhoto.values().toArray());
+    }
+    if (changedAssetIds.size > 0) {
+      await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: [...changedAssetIds] });
     }
     return result;
   }
@@ -147,6 +152,7 @@ export class PersonService extends BaseService {
     if (face.person && face.person.faceAssetId === face.id) {
       await this.createNewFeaturePhoto([face.person]);
     }
+    await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: [face.assetId] });
 
     return mapPerson(await this.findOrFail(auth, personGroupId));
   }
@@ -259,6 +265,10 @@ export class PersonService extends BaseService {
       await this.personRepository.updateForWritableOwners({ userId: auth.user.id, personGroupId }, { name, birthDate });
     }
 
+    if (name !== undefined) {
+      await this.eventRepository.emit('AssetUserDataUpdate', { personGroupIds: [personGroupId] });
+    }
+
     let faceId: string | undefined;
 
     if (assetId) {
@@ -326,6 +336,8 @@ export class PersonService extends BaseService {
       permission: Permission.PersonDelete,
       ids: ids.map((id) => ({ personGroupId: id, ownerId })),
     });
+    // resolved before the faces lose their person
+    await this.eventRepository.emit('AssetUserDataUpdate', { personGroupIds: ids });
     await this.removeAllPersonGroups(ids, ownerId);
     await this.personRepository.deleteEmptyGroups();
   }
@@ -648,6 +660,9 @@ export class PersonService extends BaseService {
 
         this.logger.debug(`Assigning face ${id} to person group ${personGroupId}`);
         await this.personRepository.reassignFaces({ faceIds: [id], newPersonGroupId: personGroupId });
+        if (person?.name) {
+          await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: [face.assetId] });
+        }
       }
 
       return JobStatus.Success;
@@ -758,6 +773,9 @@ export class PersonService extends BaseService {
     }
 
     await this.personRepository.deleteEmptyGroups();
+    if (targetId) {
+      await this.eventRepository.emit('AssetUserDataUpdate', { personGroupIds: [targetId] });
+    }
 
     return results.values().toArray();
   }
@@ -840,12 +858,17 @@ export class PersonService extends BaseService {
     if (!person.faceAssetId) {
       await this.createNewFeaturePhoto([person]);
     }
+    await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: [dto.assetId] });
   }
 
   async deleteFace(auth: AuthDto, id: string, dto: AssetFaceDeleteDto): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.FaceDelete, ids: [id] });
 
-    return dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id);
+    const face = await this.personRepository.getFaceForFacialRecognitionJob(id);
+    await (dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id));
+    if (face) {
+      await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: [face.assetId] });
+    }
   }
 
   async getUsersForPeople(auth: AuthDto, dto: PersonUsersSearchDto): Promise<PersonUsersResponseDto> {

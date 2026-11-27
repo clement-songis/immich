@@ -24,6 +24,12 @@
           bind:checked={configToEdit.metadata.faces.import}
           {disabled}
         />
+        <SettingSwitch
+          title={$t('admin.metadata_sidecar_user_data_setting')}
+          subtitle={$t('admin.metadata_sidecar_user_data_setting_description')}
+          bind:checked={configToEdit.metadata.sidecar.userData}
+          {disabled}
+        />
       </div>
 
       <SettingButtonsRow bind:configToEdit keys={['metadata']} {disabled} />

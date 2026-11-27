@@ -139,10 +139,11 @@ export const getForMemory = (memory: ReturnType<MemoryFactory['build']>) => ({
 
 export const getForMetadataExtraction = (
   asset: ReturnType<AssetFactory['build']>,
-  { clusterGroupId }: { clusterGroupId?: string } = {},
+  { clusterGroupId, metadataExtractedAt = null }: { clusterGroupId?: string; metadataExtractedAt?: Date | null } = {},
 ) => ({
   id: asset.id,
   clusterGroupId: clusterGroupId ?? newUuid(),
+  metadataExtractedAt,
   checksum: asset.checksum,
   checksumAlgorithm: asset.checksumAlgorithm,
   fileCreatedAt: asset.fileCreatedAt,
@@ -198,6 +199,8 @@ export const getForDetectedFaces = (asset: ReturnType<AssetFactory['build']>) =>
 export const getForSidecarWrite = (asset: ReturnType<AssetFactory['build']>) => ({
   id: asset.id,
   originalPath: asset.originalPath,
+  ownerId: asset.ownerId,
+  isFavorite: asset.isFavorite,
   files: asset.files.map((file) => getDehydrated(file)),
   exifInfo: getDehydrated(asset.exifInfo),
 });

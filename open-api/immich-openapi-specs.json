@@ -19683,10 +19683,14 @@
         "properties": {
           "faces": {
             "$ref": "#/components/schemas/AdminConfigFacesDto"
+          },
+          "sidecar": {
+            "$ref": "#/components/schemas/AdminConfigSidecarDto"
           }
         },
         "required": [
-          "faces"
+          "faces",
+          "sidecar"
         ],
         "type": "object"
       },
@@ -19987,6 +19991,18 @@
           "externalDomain",
           "loginPageMessage",
           "publicUsers"
+        ],
+        "type": "object"
+      },
+      "AdminConfigSidecarDto": {
+        "properties": {
+          "userData": {
+            "description": "Keep albums, people and favorites in XMP sidecars",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "userData"
         ],
         "type": "object"
       },
@@ -23246,6 +23262,7 @@
           "SidecarQueueAll",
           "SidecarCheck",
           "SidecarWrite",
+          "SidecarWriteQueueAll",
           "SmartSearchQueueAll",
           "SmartSearch",
           "StorageTemplateMigration",
@@ -23612,6 +23629,7 @@
           "memory-cleanup",
           "memory-create",
           "backup-database",
+          "sidecar-write-all",
           "integrity-missing-files",
           "integrity-untracked-files",
           "integrity-checksum-mismatch",

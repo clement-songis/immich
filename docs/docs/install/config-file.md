@@ -160,6 +160,9 @@ The default configuration looks like this:
   "metadata": {
     "faces": {
       "import": false
+    },
+    "sidecar": {
+      "userData": false
     }
   },
   "newVersionCheck": {

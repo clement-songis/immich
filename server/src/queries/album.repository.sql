@@ -68,6 +68,14 @@ where
   "album"."id" = $3
   and "album"."deletedAt" is null
 
+-- AlbumRepository.getAllAssetIds
+select
+  "album_asset"."assetId"
+from
+  "album_asset"
+where
+  "album_asset"."albumId" = $1
+
 -- AlbumRepository.getByAssetId
 select
   "album".*,
