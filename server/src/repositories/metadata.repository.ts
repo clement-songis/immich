@@ -31,6 +31,7 @@ interface ImmichTagOverrides {
   EmbeddedVideoFile?: BinaryField;
   MotionPhotoVideo?: BinaryField;
   TagsList?: StringOrNumber[];
+  CatalogSets?: StringOrNumber | StringOrNumber[];
   HierarchicalSubject?: StringOrNumber[];
   Keywords?: StringOrNumber | StringOrNumber[];
   ISO?: number | number[];
@@ -89,6 +90,7 @@ export const IMMICH_TAGS = [
   'BurstID',
   'BurstUUID',
   'CameraBurstID',
+  'CatalogSets',
   'ColorBitDepth',
   'ColorSpace',
   'ComponentBitDepth',

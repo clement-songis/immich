@@ -6,10 +6,12 @@ import { Stats } from 'node:fs';
 import { StorageCore, ThumbnailPathEntity } from 'src/cores/storage.core.js';
 import { defaults } from 'src/dtos/config.dto.js';
 import {
+  AlbumUserRole,
   AssetFileType,
   AssetType,
   AssetVisibility,
   ChecksumAlgorithm,
+  DatabaseLock,
   ExifOrientation,
   ImmichWorker,
   JobName,
@@ -19,12 +21,13 @@ import {
 } from 'src/enum.js';
 import { ImmichTags } from 'src/repositories/metadata.repository.js';
 import { MetadataService, firstDateTime } from 'src/services/metadata.service.js';
+import { AlbumFactory } from 'test/factories/album.factory.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { PersonGroupFactory } from 'test/factories/person-group.factory.js';
 import { PersonFactory } from 'test/factories/person.factory.js';
 import { videoInfoStub } from 'test/fixtures/media.stub.js';
 import { tagStub } from 'test/fixtures/tag.stub.js';
-import { getForAsset, getForMetadataExtraction, getForSidecarWrite } from 'test/mappers.js';
+import { getForAlbum, getForAsset, getForMetadataExtraction, getForSidecarWrite } from 'test/mappers.js';
 import { factory } from 'test/small.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
@@ -2263,6 +2266,7 @@ describe(MetadataService.name, () => {
         mtimeMs: time.valueOf(),
         birthtimeMs: time.valueOf(),
       } as Stats);
+      mocks.album.getByAssetId.mockResolvedValue([]);
     });
 
     describe('handleSidecarWrite', () => {
@@ -2306,6 +2310,40 @@ describe(MetadataService.name, () => {
         expect(mocks.metadata.writeTags).toHaveBeenCalledWith(asset.files[0].path, { PickLabel: null });
       });
 
+      it('should write the albums the owner owns', async () => {
+        const asset = AssetFactory.from({ isFavorite: false }).file({ type: AssetFileType.Sidecar }).exif().build();
+        const owned = AlbumFactory.from({ albumName: 'Holidays' }).owner({ id: asset.ownerId }).build();
+        const shared = AlbumFactory.from({ albumName: 'Not mine' })
+          .albumUser({ userId: asset.ownerId, role: AlbumUserRole.Editor })
+          .build();
+
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
+        mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+        mocks.album.getByAssetId.mockResolvedValue([getForAlbum(owned), getForAlbum(shared)]);
+        mocks.metadata.readTags.mockReset();
+        mocks.metadata.readTags.mockResolvedValue({});
+
+        await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.album.getByAssetId).toHaveBeenCalledWith(asset.ownerId, asset.id);
+        expect(mocks.metadata.writeTags).toHaveBeenCalledWith(asset.files[0].path, { CatalogSets: ['Holidays'] });
+      });
+
+      it('should clear stale albums', async () => {
+        const asset = AssetFactory.from({ isFavorite: false }).file({ type: AssetFileType.Sidecar }).exif().build();
+
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getLockedPropertiesForMetadataExtraction.mockResolvedValue([]);
+        mocks.assetJob.getForSidecarWriteJob.mockResolvedValue(getForSidecarWrite(asset));
+        mocks.metadata.readTags.mockReset();
+        mocks.metadata.readTags.mockResolvedValue({ CatalogSets: ['Removed album'] });
+
+        await expect(sut.handleSidecarWrite({ id: asset.id })).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.metadata.writeTags).toHaveBeenCalledWith(asset.files[0].path, { CatalogSets: null });
+      });
+
       it('should leave other pick labels alone', async () => {
         const asset = AssetFactory.from({ isFavorite: false }).file({ type: AssetFileType.Sidecar }).exif().build();
 
@@ -2322,6 +2360,51 @@ describe(MetadataService.name, () => {
     });
 
     describe('handleMetadataExtraction', () => {
+      beforeEach(() => {
+        mocks.database.withLock.mockImplementation(async (_, fn) => fn());
+      });
+
+      it('should restore albums on first import', async () => {
+        const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
+        const existing = AlbumFactory.from({ albumName: 'Existing' }).owner({ id: asset.ownerId }).build();
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mocks.album.getAll.mockImplementation((_, { name } = {}) =>
+          Promise.resolve(name === 'Existing' ? [getForAlbum(existing)] : []),
+        );
+        mockReadTags({}, { CatalogSets: ['Existing', ' New ', 'New', ''] });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        expect(mocks.database.withLock).toHaveBeenCalledWith(DatabaseLock.SidecarAlbumRestore, expect.any(Function));
+        expect(mocks.album.getAll).toHaveBeenCalledWith(asset.ownerId, { isOwned: true, name: 'Existing' });
+        expect(mocks.album.addAssetIdsToAlbums).toHaveBeenCalledWith([{ albumId: existing.id, assetId: asset.id }]);
+        expect(mocks.album.create).toHaveBeenCalledTimes(1);
+        expect(mocks.album.create).toHaveBeenCalledWith(
+          { albumName: 'New', albumThumbnailAssetId: asset.id },
+          [asset.id],
+          [{ userId: asset.ownerId, role: AlbumUserRole.Owner }],
+          asset.ownerId,
+        );
+      });
+
+      it('should accept a single album name', async () => {
+        const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
+        mocks.album.getAll.mockResolvedValue([]);
+        mockReadTags({}, { CatalogSets: 2024 });
+
+        await sut.handleMetadataExtraction({ id: asset.id });
+
+        expect(mocks.album.create).toHaveBeenCalledWith(
+          expect.objectContaining({ albumName: '2024' }),
+          [asset.id],
+          expect.any(Array),
+          asset.ownerId,
+        );
+      });
+
       it('should restore the favorite flag on first import', async () => {
         const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
         mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
@@ -2350,29 +2433,45 @@ describe(MetadataService.name, () => {
         mocks.assetJob.getForMetadataExtraction.mockResolvedValue(
           getForMetadataExtraction(asset, { metadataExtractedAt: new Date() }),
         );
-        mockReadTags({}, { PickLabel: 3 });
+        mockReadTags({}, { CatalogSets: ['Album'], PickLabel: 3 });
 
         await sut.handleMetadataExtraction({ id: asset.id });
 
+        expect(mocks.album.getAll).not.toHaveBeenCalled();
         expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ isFavorite: true }));
       });
 
       it('should not restore user data when disabled', async () => {
         const asset = AssetFactory.from().file({ type: AssetFileType.Sidecar }).build();
         mocks.assetJob.getForMetadataExtraction.mockResolvedValue(getForMetadataExtraction(asset));
-        mockReadTags({}, { PickLabel: 3 });
+        mockReadTags({}, { CatalogSets: ['Album'], PickLabel: 3 });
 
         await sut.handleMetadataExtraction({ id: asset.id });
 
+        expect(mocks.album.getAll).not.toHaveBeenCalled();
         expect(mocks.asset.update).not.toHaveBeenCalledWith(expect.objectContaining({ isFavorite: true }));
       });
     });
 
     describe('handleAssetUserDataUpdate', () => {
       it('should do nothing when disabled', async () => {
-        await sut.handleAssetUserDataUpdate({ assetIds: ['asset-1'] });
+        await sut.handleAssetUserDataUpdate({ assetIds: ['asset-1'], albumId: 'album-1' });
 
+        expect(mocks.album.getAllAssetIds).not.toHaveBeenCalled();
         expect(mocks.job.queueAll).not.toHaveBeenCalled();
+      });
+
+      it('should queue a sidecar write for every asset of an album', async () => {
+        mocks.systemMetadata.get.mockResolvedValue(userDataConfig());
+        mocks.album.getAllAssetIds.mockResolvedValue(['asset-1', 'asset-2']);
+
+        await sut.handleAssetUserDataUpdate({ assetIds: ['asset-1'], albumId: 'album-1' });
+
+        expect(mocks.album.getAllAssetIds).toHaveBeenCalledWith('album-1');
+        expect(mocks.job.queueAll).toHaveBeenCalledWith([
+          { name: JobName.SidecarWrite, data: { id: 'asset-1' } },
+          { name: JobName.SidecarWrite, data: { id: 'asset-2' } },
+        ]);
       });
 
       it('should queue a sidecar write for every affected asset', async () => {

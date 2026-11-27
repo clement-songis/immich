@@ -156,6 +156,7 @@ export class AlbumService extends BaseService {
         throw new BadRequestException('Invalid album thumbnail');
       }
     }
+    const isRenamed = dto.albumName !== undefined && dto.albumName !== album.albumName;
     const updatedAlbum = await this.albumRepository.update(
       album.id,
       {
@@ -169,6 +170,9 @@ export class AlbumService extends BaseService {
       auth.user.id,
     );
     this.resourceRepository.send({ userIds: getUserIds(album), changed: [Resource.album({ id })] });
+    if (isRenamed) {
+      await this.eventRepository.emit('AssetUserDataUpdate', { albumId: id });
+    }
 
     return this.mapWithMetadata(updatedAlbum);
   }
@@ -177,6 +181,8 @@ export class AlbumService extends BaseService {
     await this.requireAccess({ auth, permission: Permission.AlbumDelete, ids: [id] });
     const album = await this.findOrFail(id, auth.user.id);
 
+    // resolved before the delete, while the album still lists its assets
+    await this.eventRepository.emit('AssetUserDataUpdate', { albumId: id });
     await this.albumRepository.delete(id);
     this.resourceRepository.send({
       userIds: getUserIds(album),
@@ -217,6 +223,9 @@ export class AlbumService extends BaseService {
       this.resourceRepository.send({ userIds, changed: [Resource.album({ id })] });
       const recipientIds = userIds.filter((userId) => userId !== auth.user.id);
       await this.eventRepository.emit('AlbumUpdate', { id, userIds, recipientIds });
+      await this.eventRepository.emit('AssetUserDataUpdate', {
+        assetIds: results.filter(({ success }) => success).map(({ id }) => id),
+      });
     }
 
     return results;
@@ -278,6 +287,11 @@ export class AlbumService extends BaseService {
       this.resourceRepository.send({ userIds: event.userIds, changed: [Resource.album(event)] });
       await this.eventRepository.emit('AlbumUpdate', event);
     }
+    if (albumAssetValues.length > 0) {
+      await this.eventRepository.emit('AssetUserDataUpdate', {
+        assetIds: [...new Set(albumAssetValues.map(({ assetId }) => assetId))],
+      });
+    }
 
     return results;
   }
@@ -301,6 +315,7 @@ export class AlbumService extends BaseService {
       const userIds = getUserIds(album);
       this.resourceRepository.send({ userIds, changed: [Resource.album({ id })] });
       await this.eventRepository.emit('AlbumUpdate', { id, userIds, recipientIds: [] });
+      await this.eventRepository.emit('AssetUserDataUpdate', { assetIds: removedIds });
     }
 
     return results;

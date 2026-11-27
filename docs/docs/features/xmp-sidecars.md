@@ -33,6 +33,10 @@ By default, data added in Immich only lives in the database. Enable **Keep user 
 - The sidecar is updated whenever this data changes. To write the sidecars of assets that already exist, run the **Write user data to all sidecars** job from Administration > Jobs > Create job.
 - Unless stated otherwise below, the data is restored only the first time a file is imported. Afterwards the database is the reference, so a change made in Immich is never undone by an older sidecar.
 
+### Albums
+
+The names of the albums the owner owns are written as `mediapro:CatalogSets`. On the file's first import, the asset is added to the owner's album with each name, which is created when missing. Shared albums owned by someone else are not written.
+
 ### Favorites
 
 A favorite is written as `digiKam:PickLabel` = `3` ("accepted"). Immich only removes a pick label of `3`; other pick labels ("rejected", "pending") are left alone.

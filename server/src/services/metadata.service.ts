@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ContainerDirectoryItem, ExifDateTime, Tags, WriteTags } from 'exiftool-vendored';
 import { Insertable } from 'kysely';
-import { isUndefined, omitBy, pick } from 'lodash-es';
+import { castArray, isUndefined, omitBy, pick } from 'lodash-es';
 import { DateTime, Duration } from 'luxon';
 import { Stats } from 'node:fs';
 import { constants } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { StorageCore } from 'src/cores/storage.core.js';
 import { Asset, AssetFile } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
 import {
+  AlbumUserRole,
   AssetFileType,
   AssetType,
   AssetVisibility,
@@ -490,13 +491,19 @@ export class MetadataService extends BaseService {
   }
 
   @OnEvent({ name: 'AssetUserDataUpdate' })
-  async handleAssetUserDataUpdate({ assetIds = [] }: ArgOf<'AssetUserDataUpdate'>) {
+  async handleAssetUserDataUpdate({ assetIds = [], albumId }: ArgOf<'AssetUserDataUpdate'>) {
     const { metadata } = await this.getConfig({ withCache: true });
     if (!metadata.sidecar.userData) {
       return;
     }
 
     const ids = new Set(assetIds);
+    if (albumId) {
+      for (const id of await this.albumRepository.getAllAssetIds(albumId)) {
+        ids.add(id);
+      }
+    }
+
     await this.jobRepository.queueAll([...ids].map((id) => ({ name: JobName.SidecarWrite, data: { id } })));
   }
 
@@ -575,12 +582,27 @@ export class MetadataService extends BaseService {
   }
 
   private async getSidecarUserData(
-    asset: { isFavorite: boolean },
+    asset: { id: string; ownerId: string; isFavorite: boolean },
     sidecarPath: string | undefined,
   ): Promise<WriteTags> {
-    const current = sidecarPath ? await this.metadataRepository.readTags(sidecarPath) : ({} as ImmichTags);
+    const [albums, current] = await Promise.all([
+      this.albumRepository.getByAssetId(asset.ownerId, asset.id),
+      sidecarPath ? this.metadataRepository.readTags(sidecarPath) : ({} as ImmichTags),
+    ]);
+
+    const albumNames = albums
+      .filter(({ albumUsers }) =>
+        albumUsers.some(({ role, user }) => role === AlbumUserRole.Owner && user.id === asset.ownerId),
+      )
+      .map(({ albumName }) => albumName);
 
     const userData: WriteTags = {};
+
+    if (albumNames.length > 0) {
+      userData.CatalogSets = albumNames;
+    } else if (current.CatalogSets !== undefined) {
+      userData.CatalogSets = null;
+    }
 
     if (asset.isFavorite) {
       userData.PickLabel = PICK_LABEL_ACCEPTED;
@@ -592,10 +614,34 @@ export class MetadataService extends BaseService {
     return userData;
   }
 
-  private async applySidecarUserData(asset: { id: string }, tags: ImmichTags) {
+  private async applySidecarUserData(asset: { id: string; ownerId: string }, tags: ImmichTags) {
     if (tags.PickLabel === PICK_LABEL_ACCEPTED) {
       await this.assetRepository.update({ id: asset.id, isFavorite: true });
     }
+
+    const albumNames = new Set(
+      (tags.CatalogSets === undefined ? [] : castArray(tags.CatalogSets))
+        .map((name) => String(name).trim())
+        .filter(Boolean),
+    );
+    if (albumNames.size === 0) {
+      return;
+    }
+
+    // assets of the same album are extracted concurrently, and each must not create its own copy of the album
+    await this.databaseRepository.withLock(DatabaseLock.SidecarAlbumRestore, async () => {
+      for (const albumName of albumNames) {
+        const [album] = await this.albumRepository.getAll(asset.ownerId, { isOwned: true, name: albumName });
+        await (album
+          ? this.albumRepository.addAssetIdsToAlbums([{ albumId: album.id, assetId: asset.id }])
+          : this.albumRepository.create(
+              { albumName, albumThumbnailAssetId: asset.id },
+              [asset.id],
+              [{ userId: asset.ownerId, role: AlbumUserRole.Owner }],
+              asset.ownerId,
+            ));
+      }
+    });
   }
 
   private getSidecarCandidates({ files, originalPath }: { files: AssetFile[]; originalPath: string }) {

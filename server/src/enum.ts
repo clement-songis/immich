@@ -1045,6 +1045,7 @@ export enum DatabaseLock {
   BackupDatabase = 42,
   MaintenanceOperation = 621,
   MemoryCreation = 777,
+  SidecarAlbumRestore = 778,
   IntegrityCheck = 67,
   VersionCheck = 800,
   HlsSessionCleanup = 850,
