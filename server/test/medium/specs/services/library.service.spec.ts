@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { StorageCore } from 'src/cores/storage.core.js';
 import type { SystemConfig } from 'src/dtos/config.dto.js';
-import { AssetFileType, AssetStatus, AssetType, JobName, JobStatus } from 'src/enum.js';
+import { AssetFileType, AssetStatus, AssetType, JobName, JobStatus, SystemMetadataKey } from 'src/enum.js';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
@@ -27,6 +27,7 @@ import { DB } from 'src/schema/index.js';
 import { LibraryService } from 'src/services/library.service.js';
 import { MetadataService } from 'src/services/metadata.service.js';
 import { JobItem, JobOf } from 'src/types.js';
+import { clearConfigCache } from 'src/utils/config.js';
 import { systemConfigStub } from 'test/fixtures/system-config.stub.js';
 import { MediumTestContext, mediumFactory, newMediumService } from 'test/medium.factory.js';
 import { mockEnvData } from 'test/repositories/config.repository.mock.js';
@@ -43,6 +44,13 @@ const fileModifiedAt = new Date(1_700_000_000_000);
 const createFile = async (filePath: string) => {
   await mkdir(dirname(filePath), { recursive: true });
   await writeFile(filePath, 'test');
+  await utimes(filePath, fileModifiedAt, fileModifiedAt);
+  return filePath;
+};
+
+const createFileWithContent = async (filePath: string, content: string) => {
+  await mkdir(dirname(filePath), { recursive: true });
+  await writeFile(filePath, content);
   await utimes(filePath, fileModifiedAt, fileModifiedAt);
   return filePath;
 };
@@ -134,6 +142,13 @@ class LibraryTestContext extends MediumTestContext<typeof LibraryService> {
     return assets;
   }
 
+  async setMoveDetection(enabled: boolean) {
+    await this.get(SystemMetadataRepository).set(SystemMetadataKey.SystemConfig, {
+      library: { moveDetection: { enabled } },
+    });
+    clearConfigCache();
+  }
+
   getQueued() {
     return this.getMock(JobRepository).queue.mock.calls.map(([job]) => job);
   }
@@ -204,6 +219,12 @@ class LibraryTestContext extends MediumTestContext<typeof LibraryService> {
       }
       case JobName.LibrarySyncFiles: {
         return this.sut.handleSyncFiles(job.data);
+      }
+      case JobName.LibraryHashAssetsQueueAll: {
+        return this.sut.handleQueueHashAssets(job.data);
+      }
+      case JobName.LibraryHashAssets: {
+        return this.sut.handleHashAssets(job.data);
       }
       default: {
         return;
@@ -1442,6 +1463,230 @@ describe(LibraryService.name, () => {
       const { id } = await ctx.getAsset(second);
       expect(jobs.queueAll.mock.calls).toEqual([[[{ name: JobName.SidecarCheck, data: { id, source: 'upload' } }]]]);
       expect(emit.mock.calls).toEqual([['AssetCreate', { asset: { id, ownerId: library.ownerId } }]]);
+    });
+  });
+
+  describe('move detection', () => {
+    beforeEach(async () => {
+      await setup().ctx.setMoveDetection(true);
+    });
+
+    afterEach(async () => {
+      await setup().ctx.setMoveDetection(false);
+    });
+
+    it('should keep the asset of a file moved to another folder', async () => {
+      const { ctx } = setup();
+      const before = await createFileWithContent(join(importPath, 'a/photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const imported = await ctx.getAsset(before);
+      await ctx.get(AssetRepository).updateAll([imported.id], { isFavorite: true });
+
+      const after = join(importPath, 'b/renamed.jpg');
+      await mkdir(dirname(after), { recursive: true });
+      await rename(before, after);
+      const { jobs } = await ctx.scan(library.id);
+
+      await expect(ctx.getAssetPaths(library.id)).resolves.toEqual([after]);
+      await expect(ctx.getAsset(after)).resolves.toEqual({
+        ...imported,
+        originalPath: after,
+        originalFileName: 'renamed.jpg',
+        checksum: createHash('sha1').update(`path:${after}`).digest(),
+      });
+      expect(jobs).toEqual([{ name: JobName.SidecarCheck, data: { id: imported.id } }]);
+      await expect(
+        ctx.database.selectFrom('asset').select('isFavorite').where('id', '=', imported.id).executeTakeFirst(),
+      ).resolves.toEqual({ isFavorite: true });
+    });
+
+    it('should restore an asset from the trash when its file shows up elsewhere', async () => {
+      const { ctx } = setup();
+      const before = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(before);
+      const moved = join(tempDir, 'outside.jpg');
+      await rename(before, moved);
+      await ctx.scan(library.id);
+      await expect(ctx.getAsset(before)).resolves.toEqual(
+        expect.objectContaining({ isOffline: true, deletedAt: expect.any(Date) }),
+      );
+
+      const after = join(importPath, 'back/photo.jpg');
+      await mkdir(dirname(after), { recursive: true });
+      await rename(moved, after);
+      await ctx.scan(library.id);
+
+      await expect(ctx.getAsset(after)).resolves.toEqual(
+        expect.objectContaining({ id, isOffline: false, deletedAt: null, status: AssetStatus.Active }),
+      );
+    });
+
+    it('should keep a trashed asset in the trash when its file is moved', async () => {
+      const { ctx } = setup();
+      const before = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(before);
+      await ctx.get(AssetRepository).updateAll([id], { status: AssetStatus.Trashed, deletedAt: new Date() });
+
+      const after = join(importPath, 'moved.jpg');
+      await rename(before, after);
+      await ctx.scan(library.id);
+
+      await expect(ctx.getAsset(after)).resolves.toEqual(
+        expect.objectContaining({ id, isOffline: false, status: AssetStatus.Trashed, deletedAt: expect.any(Date) }),
+      );
+    });
+
+    it('should import a copy as a separate asset', async () => {
+      const { ctx } = setup();
+      const original = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(original);
+
+      const copy = await createFileWithContent(join(importPath, 'copy/photo.jpg'), 'photo');
+      await ctx.scan(library.id);
+
+      await expect(ctx.getAssetPaths(library.id)).resolves.toEqual([copy, original]);
+      await expect(ctx.getAsset(original)).resolves.toEqual(expect.objectContaining({ id }));
+      await expect(ctx.getAsset(copy)).resolves.not.toEqual(expect.objectContaining({ id }));
+    });
+
+    it('should not relink a file whose content changed', async () => {
+      const { ctx } = setup();
+      const before = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(before);
+
+      await rm(before);
+      const after = await createFileWithContent(join(importPath, 'edited.jpg'), 'PHOTO');
+      await ctx.scan(library.id);
+
+      await expect(ctx.getAssetPaths(library.id)).resolves.toEqual([after]);
+      await expect(ctx.getAsset(before)).resolves.toEqual(expect.objectContaining({ id, isOffline: true }));
+    });
+
+    it('should keep the assets of a renamed folder', async () => {
+      const { ctx } = setup();
+      const names = Array.from({ length: 25 }, (_, index) => `${String(index).padStart(2, '0')}.jpg`);
+      await Promise.all(names.map((name) => createFileWithContent(join(importPath, 'pics 2015', name), name)));
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const ids = await Promise.all(
+        names.map((name) => ctx.getAsset(join(importPath, 'pics 2015', name)).then(({ id }) => id)),
+      );
+
+      await rename(join(importPath, 'pics 2015'), join(importPath, 'Pics 2015'));
+      const { events } = await ctx.scan(library.id);
+
+      const renamed = names.map((name) => join(importPath, 'Pics 2015', name));
+      await expect(ctx.getAssetPaths(library.id)).resolves.toEqual(renamed);
+      await expect(Promise.all(renamed.map((path) => ctx.getAsset(path).then(({ id }) => id)))).resolves.toEqual(ids);
+      expect(events).toEqual([]);
+    });
+
+    it('should follow a sidecar that moved along with its file', async () => {
+      const { ctx } = setup();
+      await createFileWithContent(join(importPath, 'a/photo.jpg'), 'photo');
+      await createFile(join(importPath, 'a/photo.jpg.xmp'));
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+
+      await rename(join(importPath, 'a'), join(importPath, 'b'));
+      await ctx.scan(library.id);
+
+      const after = join(importPath, 'b/photo.jpg');
+      await expect(ctx.getAssetPaths(library.id)).resolves.toEqual([after]);
+      await expect(ctx.getSidecarPaths(library.id)).resolves.toEqual([
+        { originalPath: after, sidecarPath: `${after}.xmp` },
+      ]);
+    });
+
+    it('should not relink when move detection is disabled', async () => {
+      const { ctx } = setup();
+      const before = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(before);
+
+      const after = join(importPath, 'moved.jpg');
+      await rename(before, after);
+      await ctx.setMoveDetection(false);
+      await ctx.scan(library.id);
+
+      await expect(ctx.getAsset(after)).resolves.not.toEqual(expect.objectContaining({ id }));
+      await expect(ctx.getAsset(before)).resolves.toEqual(expect.objectContaining({ id, isOffline: true }));
+    });
+
+    it('should relink a file moved after its unlink event when watching', async () => {
+      const { sut, ctx } = setup();
+      const before = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(before);
+
+      const after = join(importPath, 'moved.jpg');
+      await rename(before, after);
+      await sut.handleAssetRemoval({ libraryId: library.id, paths: [before] });
+      await expect(ctx.getAsset(before)).resolves.toEqual(
+        expect.objectContaining({ id, isOffline: true, deletedAt: expect.any(Date) }),
+      );
+      await sut.handleSyncFiles({ libraryId: library.id, paths: [after] });
+
+      await expect(ctx.getAsset(after)).resolves.toEqual(
+        expect.objectContaining({ id, isOffline: false, deletedAt: null }),
+      );
+    });
+
+    it('should relink a file moved before its unlink event when watching', async () => {
+      const { sut, ctx } = setup();
+      const before = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(before);
+
+      const after = join(importPath, 'moved.jpg');
+      await rename(before, after);
+      await sut.handleSyncFiles({ libraryId: library.id, paths: [after] });
+      await sut.handleAssetRemoval({ libraryId: library.id, paths: [before] });
+
+      await expect(ctx.getAssetPaths(library.id)).resolves.toEqual([after]);
+      await expect(ctx.getAsset(after)).resolves.toEqual(
+        expect.objectContaining({ id, isOffline: false, deletedAt: null }),
+      );
+    });
+
+    it('should hash a file again after it changed', async () => {
+      const { sut, ctx } = setup();
+      const assetPath = await createFileWithContent(join(importPath, 'photo.jpg'), 'photo');
+      const library = await ctx.createLibrary({ importPaths: [importPath] });
+      await ctx.scan(library.id);
+      const { id } = await ctx.getAsset(assetPath);
+      const getHash = () =>
+        ctx.database.selectFrom('asset_content_hash').selectAll().where('assetId', '=', id).executeTakeFirstOrThrow();
+      await expect(getHash()).resolves.toEqual(
+        expect.objectContaining({ checksum: createHash('sha1').update('photo').digest(), fileSize: 5 }),
+      );
+
+      await writeFile(assetPath, 'edited');
+      const modifiedAt = new Date(fileModifiedAt.getTime() + 60_000);
+      await utimes(assetPath, modifiedAt, modifiedAt);
+      await ctx.get(AssetRepository).updateAll([id], { fileModifiedAt: modifiedAt });
+      await sut.handleQueueHashAssets({ id: library.id });
+      const [hashJob] = ctx.getMock(JobRepository).queueAll.mock.calls.at(-1)!;
+      await sut.handleHashAssets(hashJob[0].data as JobOf<JobName.LibraryHashAssets>);
+
+      await expect(getHash()).resolves.toEqual({
+        assetId: id,
+        checksum: createHash('sha1').update('edited').digest(),
+        fileSize: 6,
+        fileModifiedAt: modifiedAt,
+      });
     });
   });
 

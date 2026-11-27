@@ -724,6 +724,37 @@ describe(AssetRepository.name, () => {
 
       await expect(sut.getById(asset.id)).resolves.toMatchObject({ isOffline: false, deletedAt: null });
     });
+
+    it('should leave an asset that moved to another path online', async () => {
+      const { ctx, sut } = setup();
+      const library = await newExternalLibrary(ctx);
+      const { asset } = await ctx.newAsset({
+        ownerId: library.ownerId,
+        libraryId: library.id,
+        isExternal: true,
+        originalPath: '/lib/a.jpg',
+      });
+      await sut.updateAll([asset.id], { originalPath: '/lib/moved.jpg' });
+
+      await sut.setOffline(library.id, ['/lib/a.jpg'], new Date(Date.now() + 60_000));
+
+      await expect(sut.getById(asset.id)).resolves.toMatchObject({ isOffline: false, deletedAt: null });
+    });
+
+    it('should only offline assets of the given library', async () => {
+      const { ctx, sut } = setup();
+      const [library, otherLibrary] = await Promise.all([newExternalLibrary(ctx), newExternalLibrary(ctx)]);
+      const { asset } = await ctx.newAsset({
+        ownerId: otherLibrary.ownerId,
+        libraryId: otherLibrary.id,
+        isExternal: true,
+        originalPath: '/lib/a.jpg',
+      });
+
+      await sut.setOffline(library.id, ['/lib/a.jpg'], new Date(Date.now() + 60_000));
+
+      await expect(sut.getById(asset.id)).resolves.toMatchObject({ isOffline: false, deletedAt: null });
+    });
   });
 
   describe('setOnline', () => {

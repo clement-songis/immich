@@ -198,6 +198,21 @@ describe(LibraryService.name, () => {
       });
     });
 
+    it('should queue content hashing of all libraries when move detection is turned on', async () => {
+      const library = factory.library();
+      mocks.library.getAll.mockResolvedValue([library]);
+      mocks.cron.update.mockResolvedValue();
+
+      await sut.onConfigUpdate({
+        newConfig: systemConfigStub.libraryMoveDetection as SystemConfig,
+        oldConfig: defaults,
+      });
+
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([
+        { name: JobName.LibraryHashAssetsQueueAll, data: { id: library.id } },
+      ]);
+    });
+
     it('should update cron job and disable watching', async () => {
       mocks.library.getAll.mockResolvedValue([]);
       mocks.cron.create.mockResolvedValue();
@@ -226,6 +241,34 @@ describe(LibraryService.name, () => {
 
       await expect(sut.handleQueueSyncFiles({ id: library.id })).resolves.toBe(JobStatus.Skipped);
     });
+
+    it('should queue content hashing after the scan when move detection is enabled', async () => {
+      const library = factory.library({ importPaths: [] });
+      mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.libraryMoveDetection);
+      mocks.library.get.mockResolvedValue(library);
+      mocks.library.update.mockResolvedValue(library);
+      mocks.asset.streamLibraryScan.mockReturnValue(makeStream([]));
+
+      await expect(sut.handleQueueSyncFiles({ id: library.id })).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({
+        name: JobName.LibraryHashAssetsQueueAll,
+        data: { id: library.id },
+      });
+    });
+
+    it('should not queue content hashing when move detection is disabled', async () => {
+      const library = factory.library({ importPaths: [] });
+      mocks.library.get.mockResolvedValue(library);
+      mocks.library.update.mockResolvedValue(library);
+      mocks.asset.streamLibraryScan.mockReturnValue(makeStream([]));
+
+      await expect(sut.handleQueueSyncFiles({ id: library.id })).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(
+        expect.objectContaining({ name: JobName.LibraryHashAssetsQueueAll }),
+      );
+    });
   });
   describe('handleSyncFiles', () => {
     it('should not import an asset to a soft deleted library', async () => {
@@ -241,6 +284,218 @@ describe(LibraryService.name, () => {
       await expect(sut.handleSyncFiles(mockLibraryJob)).resolves.toBe(JobStatus.Failed);
 
       expect(mocks.asset.createAll.mock.calls).toEqual([]);
+    });
+
+    describe('with move detection', () => {
+      const content = Buffer.from('content');
+      const stats = { size: 1000, mtime: new Date('2024-01-01T00:00:00Z') } as Stats;
+      const newCandidate = (originalPath: string, checksum = content) => ({
+        id: originalPath,
+        originalPath,
+        checksum,
+        fileSize: stats.size,
+      });
+
+      let library: ReturnType<typeof factory.library>;
+
+      beforeEach(() => {
+        library = factory.library();
+        mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.libraryMoveDetection);
+        mocks.library.get.mockResolvedValue(library);
+        mocks.storage.stat.mockResolvedValue(stats);
+        mocks.storage.checkFileExists.mockResolvedValue(false);
+        mocks.crypto.hashFile.mockResolvedValue(content);
+        mocks.library.relinkAsset.mockResolvedValue(true);
+        mocks.asset.createAll.mockResolvedValue([]);
+      });
+
+      it('should import and queue hashing when no hashed asset has the same size', async () => {
+        mocks.library.getMoveCandidates.mockResolvedValue([]);
+        mocks.asset.createAll.mockResolvedValue(['new-asset']);
+
+        await expect(sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/photo.jpg'] })).resolves.toBe(
+          JobStatus.Success,
+        );
+
+        expect(mocks.library.getMoveCandidates).toHaveBeenCalledWith(library.id, [stats.size]);
+        expect(mocks.crypto.hashFile).not.toHaveBeenCalled();
+        expect(mocks.asset.createAll).toHaveBeenCalledWith([
+          expect.objectContaining({ originalPath: '/new/photo.jpg' }),
+        ]);
+        expect(mocks.job.queueAll).toHaveBeenCalledWith([
+          { name: JobName.LibraryHashAssets, data: { ids: ['new-asset'] } },
+        ]);
+      });
+
+      it('should relink an asset whose file is gone', async () => {
+        mocks.library.getMoveCandidates.mockResolvedValue([newCandidate('/old/photo.jpg')]);
+
+        await expect(sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/photo.jpg'] })).resolves.toBe(
+          JobStatus.Success,
+        );
+
+        expect(mocks.storage.checkFileExists).toHaveBeenCalledWith('/old/photo.jpg');
+        expect(mocks.library.relinkAsset).toHaveBeenCalledWith({
+          id: '/old/photo.jpg',
+          libraryId: library.id,
+          fromPath: '/old/photo.jpg',
+          originalPath: '/new/photo.jpg',
+          originalFileName: 'photo.jpg',
+          checksum: expect.any(Buffer),
+          fileModifiedAt: stats.mtime,
+        });
+        expect(mocks.library.upsertContentHashes).toHaveBeenCalledWith([
+          { assetId: '/old/photo.jpg', checksum: content, fileSize: stats.size, fileModifiedAt: stats.mtime },
+        ]);
+        expect(mocks.job.queueAll).toHaveBeenCalledWith([
+          { name: JobName.SidecarCheck, data: { id: '/old/photo.jpg' } },
+        ]);
+        expect(mocks.asset.createAll).toHaveBeenCalledWith([]);
+      });
+
+      it('should import a copy when the file of the matching asset still exists', async () => {
+        mocks.library.getMoveCandidates.mockResolvedValue([newCandidate('/old/photo.jpg')]);
+        mocks.storage.checkFileExists.mockResolvedValue(true);
+
+        await sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/photo.jpg'] });
+
+        expect(mocks.library.relinkAsset).not.toHaveBeenCalled();
+        expect(mocks.asset.createAll).toHaveBeenCalledWith([
+          expect.objectContaining({ originalPath: '/new/photo.jpg' }),
+        ]);
+      });
+
+      it('should import a file whose content differs', async () => {
+        mocks.library.getMoveCandidates.mockResolvedValue([newCandidate('/old/photo.jpg', Buffer.from('other'))]);
+
+        await sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/photo.jpg'] });
+
+        expect(mocks.storage.checkFileExists).not.toHaveBeenCalled();
+        expect(mocks.library.relinkAsset).not.toHaveBeenCalled();
+        expect(mocks.asset.createAll).toHaveBeenCalledWith([
+          expect.objectContaining({ originalPath: '/new/photo.jpg' }),
+        ]);
+      });
+
+      it('should try the next candidate when another job relinked the first one', async () => {
+        mocks.library.getMoveCandidates.mockResolvedValue([newCandidate('/old/a.jpg'), newCandidate('/old/b.jpg')]);
+        mocks.library.relinkAsset.mockResolvedValueOnce(false);
+
+        await sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/a.jpg'] });
+
+        expect(mocks.library.relinkAsset).toHaveBeenCalledTimes(2);
+        expect(mocks.library.relinkAsset).toHaveBeenLastCalledWith(expect.objectContaining({ id: '/old/b.jpg' }));
+        expect(mocks.asset.createAll).toHaveBeenCalledWith([]);
+      });
+
+      it('should relink each identical file to a different asset', async () => {
+        mocks.library.getMoveCandidates.mockResolvedValue([newCandidate('/old/a.jpg'), newCandidate('/old/b.jpg')]);
+
+        await sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/a.jpg', '/new/b.jpg', '/new/c.jpg'] });
+
+        expect(mocks.library.relinkAsset.mock.calls.map(([options]) => [options.id, options.originalPath])).toEqual([
+          ['/old/a.jpg', '/new/a.jpg'],
+          ['/old/b.jpg', '/new/b.jpg'],
+        ]);
+        expect(mocks.asset.createAll).toHaveBeenCalledWith([expect.objectContaining({ originalPath: '/new/c.jpg' })]);
+      });
+
+      it('should import a file that cannot be hashed', async () => {
+        mocks.library.getMoveCandidates.mockResolvedValue([newCandidate('/old/photo.jpg')]);
+        mocks.crypto.hashFile.mockRejectedValue(new Error('EACCES'));
+
+        await sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/photo.jpg'] });
+
+        expect(mocks.library.relinkAsset).not.toHaveBeenCalled();
+        expect(mocks.asset.createAll).toHaveBeenCalledWith([
+          expect.objectContaining({ originalPath: '/new/photo.jpg' }),
+        ]);
+      });
+
+      it('should not look for moved files when move detection is disabled', async () => {
+        mocks.systemMetadata.get.mockResolvedValue({});
+
+        await sut.handleSyncFiles({ libraryId: library.id, paths: ['/new/photo.jpg'] });
+
+        expect(mocks.library.getMoveCandidates).not.toHaveBeenCalled();
+        expect(mocks.job.queueAll).not.toHaveBeenCalledWith(
+          expect.arrayContaining([expect.objectContaining({ name: JobName.LibraryHashAssets })]),
+        );
+      });
+    });
+  });
+
+  describe('handleAssetRemoval', () => {
+    it('should delete the asset', async () => {
+      const asset = AssetFactory.create({ isExternal: true });
+      mocks.asset.getByLibraryIdAndOriginalPath.mockResolvedValue(asset);
+
+      await expect(sut.handleAssetRemoval({ libraryId: asset.libraryId!, paths: [asset.originalPath] })).resolves.toBe(
+        JobStatus.Success,
+      );
+
+      expect(mocks.asset.remove).toHaveBeenCalledWith(asset);
+      expect(mocks.asset.updateAll).not.toHaveBeenCalled();
+    });
+
+    it('should mark the asset offline when move detection is enabled', async () => {
+      const asset = AssetFactory.create({ isExternal: true });
+      mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.libraryMoveDetection);
+      mocks.asset.getByLibraryIdAndOriginalPath.mockResolvedValue(asset);
+
+      await sut.handleAssetRemoval({ libraryId: asset.libraryId!, paths: [asset.originalPath] });
+
+      expect(mocks.asset.updateAll).toHaveBeenCalledWith([asset.id], { isOffline: true, deletedAt: expect.any(Date) });
+      expect(mocks.asset.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('handleQueueHashAssets', () => {
+    it('should skip when move detection is disabled', async () => {
+      await expect(sut.handleQueueHashAssets({ id: 'library-id' })).resolves.toBe(JobStatus.Skipped);
+
+      expect(mocks.library.streamAssetIdsWithoutContentHash).not.toHaveBeenCalled();
+    });
+
+    it('should queue assets in batches', async () => {
+      const ids = Array.from({ length: 150 }, (_, index) => ({ id: `asset-${index}` }));
+      mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.libraryMoveDetection);
+      mocks.library.streamAssetIdsWithoutContentHash.mockReturnValue(makeStream(ids));
+
+      await expect(sut.handleQueueHashAssets({ id: 'library-id' })).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.library.streamAssetIdsWithoutContentHash).toHaveBeenCalledWith('library-id');
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([
+        { name: JobName.LibraryHashAssets, data: { ids: ids.slice(0, 100).map(({ id }) => id) } },
+        { name: JobName.LibraryHashAssets, data: { ids: ids.slice(100).map(({ id }) => id) } },
+      ]);
+    });
+  });
+
+  describe('handleHashAssets', () => {
+    it('should skip when move detection is disabled', async () => {
+      await expect(sut.handleHashAssets({ ids: ['asset-id'] })).resolves.toBe(JobStatus.Skipped);
+
+      expect(mocks.library.getAssetsToHash).not.toHaveBeenCalled();
+    });
+
+    it('should store the hash, size and modification time of each file', async () => {
+      const mtime = new Date('2024-01-01T00:00:00Z');
+      mocks.systemMetadata.get.mockResolvedValue(systemConfigStub.libraryMoveDetection);
+      mocks.library.getAssetsToHash.mockResolvedValue([
+        { id: 'asset-1', originalPath: '/photos/a.jpg' },
+        { id: 'asset-2', originalPath: '/photos/unreadable.jpg' },
+      ]);
+      mocks.storage.stat.mockResolvedValue({ size: 42, mtime } as Stats);
+      mocks.crypto.hashFile.mockImplementation((path) =>
+        path === '/photos/a.jpg' ? Promise.resolve(Buffer.from('a')) : Promise.reject(new Error('EACCES')),
+      );
+
+      await expect(sut.handleHashAssets({ ids: ['asset-1', 'asset-2'] })).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.library.upsertContentHashes).toHaveBeenCalledWith([
+        { assetId: 'asset-1', checksum: Buffer.from('a'), fileSize: 42, fileModifiedAt: mtime },
+      ]);
     });
   });
 
