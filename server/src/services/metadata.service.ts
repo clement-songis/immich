@@ -43,6 +43,8 @@ const POSTGRES_INT_MIN = -2_147_483_648;
 /** digiKam:PickLabel value for "accepted", the closest existing XMP convention to a favorite */
 const PICK_LABEL_ACCEPTED = 3;
 
+const roundArea = (value: number) => Number(value.toFixed(6));
+
 /** look for a date from these tags (in order) */
 export const EXIF_DATE_TAGS: Array<keyof ImmichTags> = [
   'SubSecDateTimeOriginal',
@@ -403,7 +405,7 @@ export class MetadataService extends BaseService {
     }
 
     if (isFaceImportEnabled(metadata) && this.hasTaggedFaces(exifTags)) {
-      tasks.push(() => this.applyTaggedFaces(asset, exifTags));
+      tasks.push(() => this.applyTaggedFaces(asset, exifTags, { skipKnownPeople: metadata.sidecar.userData }));
     }
 
     // User data only comes from the file on first import: afterwards the database is authoritative,
@@ -490,13 +492,19 @@ export class MetadataService extends BaseService {
   }
 
   @OnEvent({ name: 'AssetUserDataUpdate' })
-  async handleAssetUserDataUpdate({ assetIds = [] }: ArgOf<'AssetUserDataUpdate'>) {
+  async handleAssetUserDataUpdate({ assetIds = [], personGroupIds = [] }: ArgOf<'AssetUserDataUpdate'>) {
     const { metadata } = await this.getConfig({ withCache: true });
     if (!metadata.sidecar.userData) {
       return;
     }
 
     const ids = new Set(assetIds);
+    for (const personGroupId of personGroupIds) {
+      for await (const face of this.personRepository.getAllFaces({ personGroupId })) {
+        ids.add(face.assetId);
+      }
+    }
+
     await this.jobRepository.queueAll([...ids].map((id) => ({ name: JobName.SidecarWrite, data: { id } })));
   }
 
@@ -543,7 +551,9 @@ export class MetadataService extends BaseService {
     );
 
     const { metadata } = await this.getConfig({ withCache: true });
-    const userData = metadata.sidecar.userData ? await this.getSidecarUserData(asset, sidecarFile?.path) : {};
+    const userData = metadata.sidecar.userData
+      ? await this.getSidecarUserData(asset, sidecarFile?.path, isFaceImportEnabled(metadata))
+      : {};
 
     const exif = omitBy(
       <Tags>{
@@ -575,10 +585,19 @@ export class MetadataService extends BaseService {
   }
 
   private async getSidecarUserData(
-    asset: { isFavorite: boolean },
+    asset: {
+      id: string;
+      ownerId: string;
+      isFavorite: boolean;
+      exifInfo: { orientation: string | null; exifImageWidth: number | null; exifImageHeight: number | null };
+    },
     sidecarPath: string | undefined,
+    withFaces: boolean,
   ): Promise<WriteTags> {
-    const current = sidecarPath ? await this.metadataRepository.readTags(sidecarPath) : ({} as ImmichTags);
+    const [faces, current] = await Promise.all([
+      withFaces ? this.personRepository.getFaces(asset.id, { viewingUserId: asset.ownerId, isVisible: true }) : [],
+      sidecarPath ? this.metadataRepository.readTags(sidecarPath) : ({} as ImmichTags),
+    ]);
 
     const userData: WriteTags = {};
 
@@ -589,7 +608,92 @@ export class MetadataService extends BaseService {
       userData.PickLabel = null;
     }
 
+    // Without face import Immich never read the regions in this file, so it must not replace them.
+    if (!withFaces) {
+      return userData;
+    }
+
+    const orientation = Number(asset.exifInfo.orientation) || ExifOrientation.Horizontal;
+    const isSidewards = this.isOrientationSidewards(orientation);
+    const namedRegions = faces
+      .filter((face) => face.person?.name)
+      .map((face) => ({ Area: this.getRegionArea(face, orientation), Name: face.person!.name, Type: 'Face' }));
+    // unnamed regions are never imported, so they are kept as they are
+    const otherRegions = (current.RegionInfo?.RegionList ?? []).filter((region) => !region.Name);
+    const regions = [...otherRegions, ...namedRegions];
+
+    if (regions.length === 0) {
+      userData.RegionInfo = current.RegionInfo ? null : undefined;
+      return userData;
+    }
+
+    const [face] = faces;
+    const width = asset.exifInfo.exifImageWidth ?? (isSidewards ? face?.imageHeight : face?.imageWidth);
+    const height = asset.exifInfo.exifImageHeight ?? (isSidewards ? face?.imageWidth : face?.imageHeight);
+    userData.RegionInfo = {
+      AppliedToDimensions: current.RegionInfo?.AppliedToDimensions ?? { W: width, H: height, Unit: 'pixel' },
+      RegionList: regions,
+    };
+
     return userData;
+  }
+
+  /** Converts a face box, stored in display orientation, into an MWG area relative to the stored image. */
+  private getRegionArea(
+    face: {
+      boundingBoxX1: number;
+      boundingBoxY1: number;
+      boundingBoxX2: number;
+      boundingBoxY2: number;
+      imageWidth: number;
+      imageHeight: number;
+    },
+    orientation: ExifOrientation,
+  ) {
+    let X = (face.boundingBoxX1 + face.boundingBoxX2) / 2 / face.imageWidth;
+    let Y = (face.boundingBoxY1 + face.boundingBoxY2) / 2 / face.imageHeight;
+    let W = (face.boundingBoxX2 - face.boundingBoxX1) / face.imageWidth;
+    let H = (face.boundingBoxY2 - face.boundingBoxY1) / face.imageHeight;
+
+    // inverse of orientRegionInfo
+    switch (orientation) {
+      case ExifOrientation.Horizontal: {
+        break;
+      }
+      case ExifOrientation.MirrorHorizontal: {
+        X = 1 - X;
+        break;
+      }
+      case ExifOrientation.Rotate180: {
+        [X, Y] = [1 - X, 1 - Y];
+        break;
+      }
+      case ExifOrientation.MirrorVertical: {
+        Y = 1 - Y;
+        break;
+      }
+      case ExifOrientation.MirrorHorizontalRotate270CW: {
+        [X, Y] = [Y, X];
+        break;
+      }
+      case ExifOrientation.Rotate90CW: {
+        [X, Y] = [Y, 1 - X];
+        break;
+      }
+      case ExifOrientation.MirrorHorizontalRotate90CW: {
+        [X, Y] = [1 - Y, 1 - X];
+        break;
+      }
+      case ExifOrientation.Rotate270CW: {
+        [X, Y] = [1 - Y, X];
+        break;
+      }
+    }
+    if (this.isOrientationSidewards(orientation)) {
+      [W, H] = [H, W];
+    }
+
+    return { X: roundArea(X), Y: roundArea(Y), W: roundArea(W), H: roundArea(H), Unit: 'normalized' };
   }
 
   private async applySidecarUserData(asset: { id: string }, tags: ImmichTags) {
@@ -979,10 +1083,11 @@ export class MetadataService extends BaseService {
       id: string;
       ownerId: string;
       clusterGroupId: string;
-      faces: { id: string; sourceType: SourceType }[];
+      faces: { id: string; sourceType: SourceType; personGroupId: string | null }[];
       originalPath: string;
     },
     tags: ImmichTags,
+    { skipKnownPeople }: { skipKnownPeople: boolean },
   ) {
     if (!tags.RegionInfo?.AppliedToDimensions || tags.RegionInfo.RegionList.length === 0) {
       return;
@@ -1000,13 +1105,25 @@ export class MetadataService extends BaseService {
     const imageWidth = adjustedRegionInfo.AppliedToDimensions.W;
     const imageHeight = adjustedRegionInfo.AppliedToDimensions.H;
 
+    // regions written back by Immich for faces it already tracks would otherwise come back as duplicates
+    const knownPersonGroupIds = new Set(
+      skipKnownPeople
+        ? asset.faces.filter((face) => face.sourceType !== SourceType.Exif).map((face) => face.personGroupId)
+        : [],
+    );
+
     for (const region of adjustedRegionInfo.RegionList) {
       if (!region.Name) {
         continue;
       }
 
       const loweredName = region.Name.toLowerCase();
-      const personGroupId = existingNameMap.get(loweredName) || this.cryptoRepository.randomUUID();
+      const existingPersonGroupId = existingNameMap.get(loweredName);
+      if (existingPersonGroupId && knownPersonGroupIds.has(existingPersonGroupId)) {
+        continue;
+      }
+
+      const personGroupId = existingPersonGroupId || this.cryptoRepository.randomUUID();
 
       const X = Number(region.Area.X);
       const Y = Number(region.Area.Y);

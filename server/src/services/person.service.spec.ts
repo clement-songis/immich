@@ -327,6 +327,7 @@ describe(PersonService.name, () => {
         name: 'Person 1',
       });
       expect(mocks.access.person.checkAccess).toHaveBeenCalledWith(auth.user.id, new Set(ids), PERSON_WRITE_ROLES);
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetUserDataUpdate', { personGroupIds: [person.personGroupId] });
     });
 
     it("should update another user's person when userId is provided", async () => {
@@ -1053,6 +1054,7 @@ describe(PersonService.name, () => {
         { userIds: [auth.user.id, other.id], changed: [Resource.person({ id: person.personGroupId })] },
         { userIds: [auth.user.id], changed: [Resource.faces()] },
       );
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetUserDataUpdate', { assetIds: [face.assetId] });
     });
 
     it('should only tell the asset owner about a face without a person', async () => {

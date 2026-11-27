@@ -37,6 +37,10 @@ By default, data added in Immich only lives in the database. Enable **Keep user 
 
 A favorite is written as `digiKam:PickLabel` = `3` ("accepted"). Immich only removes a pick label of `3`; other pick labels ("rejected", "pending") are left alone.
 
+### People
+
+Named faces are written as `mwg-rs:RegionInfo` (MWG regions). Unlike the data above, they are read back every time metadata is extracted, through face import: this requires **Enable face import** as well, and without it Immich leaves the regions of the file untouched. When reading regions back, Immich skips the people it already has on the asset, and keeps regions without a name set by other applications.
+
 ## File naming rules
 
 A sidecar must share the base name of the media file:
