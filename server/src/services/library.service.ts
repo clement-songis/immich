@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Insertable } from 'kysely';
+import { chunk } from 'lodash-es';
 import { R_OK } from 'node:constants';
 import path, { isAbsolute, parse } from 'node:path';
-import { JOBS_LIBRARY_PAGINATION_SIZE } from 'src/constants.js';
+import { JOBS_LIBRARY_HASH_BATCH_SIZE, JOBS_LIBRARY_PAGINATION_SIZE } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
 import {
@@ -31,6 +32,7 @@ import type { LibraryScanAsset } from 'src/repositories/asset.repository.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import type { WalkedFiles } from 'src/repositories/storage.repository.js';
 import { Resource } from 'src/resource-paths.js';
+import { AssetContentHashTable } from 'src/schema/tables/asset-content-hash.table.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobOf } from 'src/types.js';
@@ -164,7 +166,7 @@ export class LibraryService extends BaseService {
   }
 
   @OnEvent({ name: 'ConfigUpdate', server: true })
-  async onConfigUpdate({ newConfig: { library } }: ArgOf<'ConfigUpdate'>) {
+  async onConfigUpdate({ oldConfig, newConfig: { library } }: ArgOf<'ConfigUpdate'>) {
     if (!this.lock) {
       return;
     }
@@ -174,6 +176,10 @@ export class LibraryService extends BaseService {
       expression: library.scan.cronExpression,
       start: library.scan.enabled,
     });
+
+    if (library.moveDetection.enabled && !oldConfig.library.moveDetection.enabled) {
+      await this.queueHashAll();
+    }
 
     if (library.watch.enabled === this.watchLibraries) {
       return;
@@ -355,6 +361,7 @@ export class LibraryService extends BaseService {
 
   @OnJob({ name: JobName.LibrarySyncFiles, queue: QueueName.Library })
   async handleSyncFiles(job: JobOf<JobName.LibrarySyncFiles>): Promise<JobStatus> {
+    const { library: config } = await this.getConfig({ withCache: true });
     const library = await this.libraryRepository.get(job.libraryId);
     // We need to check if the library still exists as it could have been deleted after the scan was queued
     if (!library) {
@@ -389,6 +396,10 @@ export class LibraryService extends BaseService {
     );
 
     await this.queuePostSyncJobs(assetIds);
+
+    if (config.moveDetection.enabled) {
+      await this.queueHashAssets(assetIds);
+    }
 
     return JobStatus.Success;
   }
@@ -647,7 +658,76 @@ export class LibraryService extends BaseService {
 
     await this.libraryRepository.update(job.id, { refreshedAt: new Date() });
 
+    const { library: config } = await this.getConfig({ withCache: true });
+    if (config.moveDetection.enabled) {
+      await this.jobRepository.queue({ name: JobName.LibraryHashAssetsQueueAll, data: { id: library.id } });
+    }
+
     return JobStatus.Success;
+  }
+
+  private async queueHashAll() {
+    const libraries = await this.libraryRepository.getAll(false);
+    await this.jobRepository.queueAll(
+      libraries.map((library) => ({ name: JobName.LibraryHashAssetsQueueAll, data: { id: library.id } })),
+    );
+  }
+
+  private async queueHashAssets(assetIds: string[]) {
+    await this.jobRepository.queueAll(
+      chunk(assetIds, JOBS_LIBRARY_HASH_BATCH_SIZE).map((ids) => ({ name: JobName.LibraryHashAssets, data: { ids } })),
+    );
+  }
+
+  @OnJob({ name: JobName.LibraryHashAssetsQueueAll, queue: QueueName.Library })
+  async handleQueueHashAssets(job: JobOf<JobName.LibraryHashAssetsQueueAll>): Promise<JobStatus> {
+    const { library: config } = await this.getConfig({ withCache: true });
+    if (!config.moveDetection.enabled) {
+      return JobStatus.Skipped;
+    }
+
+    let count = 0;
+    for await (const assets of batched(
+      this.libraryRepository.streamAssetIdsWithoutContentHash(job.id),
+      JOBS_LIBRARY_PAGINATION_SIZE,
+    )) {
+      await this.queueHashAssets(assets.map(({ id }) => id));
+      count += assets.length;
+    }
+
+    if (count > 0) {
+      this.logger.log(`Queued ${count} asset(s) of library ${job.id} for content hashing`);
+    }
+
+    return JobStatus.Success;
+  }
+
+  @OnJob({ name: JobName.LibraryHashAssets, queue: QueueName.Library })
+  async handleHashAssets(job: JobOf<JobName.LibraryHashAssets>): Promise<JobStatus> {
+    const { library: config } = await this.getConfig({ withCache: true });
+    if (!config.moveDetection.enabled) {
+      return JobStatus.Skipped;
+    }
+
+    const assets = await this.libraryRepository.getAssetsToHash(job.ids);
+    const hashes: Insertable<AssetContentHashTable>[] = [];
+    for (const asset of assets) {
+      try {
+        hashes.push({ assetId: asset.id, ...(await this.hashFile(asset.originalPath)) });
+      } catch (error) {
+        this.logger.warn(`Unable to hash ${asset.originalPath} of asset ${asset.id}: ${error}`);
+      }
+    }
+
+    await this.libraryRepository.upsertContentHashes(hashes);
+
+    return JobStatus.Success;
+  }
+
+  private async hashFile(path: string) {
+    const stat = await this.storageRepository.stat(path);
+    const checksum = await this.cryptoRepository.hashFile(path);
+    return { checksum, fileSize: stat.size, fileModifiedAt: stat.mtime };
   }
 
   @OnJob({ name: JobName.LibraryRemoveAsset, queue: QueueName.Library })

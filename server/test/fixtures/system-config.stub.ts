@@ -55,6 +55,9 @@ export const systemConfigStub = {
       watch: {
         enabled: true,
       },
+      moveDetection: {
+        enabled: false,
+      },
     },
   },
   libraryWatchDisabled: {
@@ -63,6 +66,9 @@ export const systemConfigStub = {
         enabled: false,
       },
       watch: {
+        enabled: false,
+      },
+      moveDetection: {
         enabled: false,
       },
     },
@@ -76,6 +82,9 @@ export const systemConfigStub = {
       watch: {
         enabled: false,
       },
+      moveDetection: {
+        enabled: false,
+      },
     },
   },
   libraryScanAndWatch: {
@@ -85,6 +94,22 @@ export const systemConfigStub = {
         cronExpression: '0 0 * * *',
       },
       watch: {
+        enabled: true,
+      },
+      moveDetection: {
+        enabled: false,
+      },
+    },
+  },
+  libraryMoveDetection: {
+    library: {
+      scan: {
+        enabled: false,
+      },
+      watch: {
+        enabled: false,
+      },
+      moveDetection: {
         enabled: true,
       },
     },

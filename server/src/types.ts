@@ -244,6 +244,10 @@ export interface ILibraryFileJob {
   paths: string[];
 }
 
+export interface ILibraryHashJob {
+  ids: string[];
+}
+
 export interface IDeleteFilesJob extends IBaseJob {
   files: Array<string | null | undefined>;
 }
@@ -415,6 +419,8 @@ export type JobItem =
   | { name: JobName.LibraryDelete; data: IEntityJob }
   | { name: JobName.LibraryScanQueueAll; data?: IBaseJob }
   | { name: JobName.LibraryDeleteCheck; data: IBaseJob }
+  | { name: JobName.LibraryHashAssetsQueueAll; data: IEntityJob }
+  | { name: JobName.LibraryHashAssets; data: ILibraryHashJob }
 
   // Notification
   | { name: JobName.SendMail; data: IEmailJob }

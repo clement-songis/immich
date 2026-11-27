@@ -111,6 +111,7 @@ describe(LibraryService.name, () => {
               cronExpression: '0 1 * * *',
             },
             watch: { enabled: false },
+            moveDetection: { enabled: false },
           },
         } as SystemConfig,
       });

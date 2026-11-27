@@ -3,9 +3,11 @@ import { sql, type Insertable, type Kysely, type Updateable } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { LibraryStatsResponseDto } from 'src/dtos/library.dto.js';
-import { AssetType, AssetVisibility } from 'src/enum.js';
+import { AssetStatus, AssetType, AssetVisibility } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
+import { AssetContentHashTable } from 'src/schema/tables/asset-content-hash.table.js';
 import { LibraryTable } from 'src/schema/tables/library.table.js';
+import { anyUuid } from 'src/utils/database.js';
 
 @Injectable()
 export class LibraryRepository {
@@ -113,5 +115,53 @@ export class LibraryRepository {
 
   streamAssetIds(libraryId: string) {
     return this.db.selectFrom('asset').select(['id']).where('libraryId', '=', libraryId).stream();
+  }
+
+  @GenerateSql({ params: [DummyValue.UUID], stream: true })
+  streamAssetIdsWithoutContentHash(libraryId: string) {
+    return this.db
+      .selectFrom('asset')
+      .leftJoin('asset_content_hash', 'asset_content_hash.assetId', 'asset.id')
+      .select('asset.id')
+      .where('asset.libraryId', '=', libraryId)
+      .where('asset.isExternal', '=', true)
+      .where('asset.isOffline', '=', false)
+      .where('asset.status', '!=', AssetStatus.Deleted)
+      .where((eb) =>
+        eb.or([
+          eb('asset_content_hash.assetId', 'is', null),
+          eb('asset_content_hash.fileModifiedAt', '!=', eb.ref('asset.fileModifiedAt')),
+        ]),
+      )
+      .stream();
+  }
+
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  getAssetsToHash(ids: string[]) {
+    return this.db
+      .selectFrom('asset')
+      .select(['id', 'originalPath'])
+      .where('id', '=', anyUuid(ids))
+      .where('isExternal', '=', true)
+      .where('isOffline', '=', false)
+      .execute();
+  }
+
+  async upsertContentHashes(hashes: Insertable<AssetContentHashTable>[]) {
+    if (hashes.length === 0) {
+      return;
+    }
+
+    await this.db
+      .insertInto('asset_content_hash')
+      .values(hashes)
+      .onConflict((oc) =>
+        oc.column('assetId').doUpdateSet((eb) => ({
+          checksum: eb.ref('excluded.checksum'),
+          fileSize: eb.ref('excluded.fileSize'),
+          fileModifiedAt: eb.ref('excluded.fileModifiedAt'),
+        })),
+      )
+      .execute();
   }
 }

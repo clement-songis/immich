@@ -936,6 +936,8 @@ export enum JobName {
   LibrarySyncFilesQueueAll = 'LibrarySyncFilesQueueAll',
   LibrarySyncFiles = 'LibrarySyncFiles',
   LibraryScanQueueAll = 'LibraryScanQueueAll',
+  LibraryHashAssetsQueueAll = 'LibraryHashAssetsQueueAll',
+  LibraryHashAssets = 'LibraryHashAssets',
 
   HlsSessionCleanup = 'HlsSessionCleanup',
 

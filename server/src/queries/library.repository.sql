@@ -64,3 +64,30 @@ from
   "library"
 where
   "library"."id" = $1
+
+-- LibraryRepository.streamAssetIdsWithoutContentHash
+select
+  "asset"."id"
+from
+  "asset"
+  left join "asset_content_hash" on "asset_content_hash"."assetId" = "asset"."id"
+where
+  "asset"."libraryId" = $1
+  and "asset"."isExternal" = $2
+  and "asset"."isOffline" = $3
+  and "asset"."status" != $4
+  and (
+    "asset_content_hash"."assetId" is null
+    or "asset_content_hash"."fileModifiedAt" != "asset"."fileModifiedAt"
+  )
+
+-- LibraryRepository.getAssetsToHash
+select
+  "id",
+  "originalPath"
+from
+  "asset"
+where
+  "id" = any ($1::uuid[])
+  and "isExternal" = $2
+  and "isOffline" = $3

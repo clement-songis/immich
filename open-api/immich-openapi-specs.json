@@ -23668,6 +23668,8 @@
           "LibrarySyncFilesQueueAll",
           "LibrarySyncFiles",
           "LibraryScanQueueAll",
+          "LibraryHashAssetsQueueAll",
+          "LibraryHashAssets",
           "HlsSessionCleanup",
           "MemoryCleanup",
           "MemoryGenerate",

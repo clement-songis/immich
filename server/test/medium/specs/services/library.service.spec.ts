@@ -10,6 +10,7 @@ import type { SystemConfig } from 'src/dtos/config.dto.js';
 import { AssetFileType, AssetStatus, AssetType, JobName, JobStatus } from 'src/enum.js';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { CronRepository } from 'src/repositories/cron.repository.js';
 import { CryptoRepository } from 'src/repositories/crypto.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
@@ -19,6 +20,7 @@ import { LibraryRepository } from 'src/repositories/library.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -27,6 +29,7 @@ import { MetadataService } from 'src/services/metadata.service.js';
 import { JobItem, JobOf } from 'src/types.js';
 import { systemConfigStub } from 'test/fixtures/system-config.stub.js';
 import { MediumTestContext, mediumFactory, newMediumService } from 'test/medium.factory.js';
+import { mockEnvData } from 'test/repositories/config.repository.mock.js';
 import { newUuid } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -69,9 +72,11 @@ class LibraryTestContext extends MediumTestContext<typeof LibraryService> {
         CryptoRepository,
         LibraryRepository,
         StorageRepository,
+        SystemMetadataRepository,
         UserRepository,
       ],
       mock: [
+        ConfigRepository,
         CronRepository,
         DatabaseRepository,
         EventRepository,
@@ -92,6 +97,7 @@ class LibraryTestContext extends MediumTestContext<typeof LibraryService> {
       return Promise.resolve();
     });
 
+    this.getMock(ConfigRepository).getEnv.mockReturnValue(mockEnvData({}));
     this.getMock(EventRepository).emit.mockResolvedValue();
     this.getMock(WebsocketRepository).serverSend.mockReturnValue();
 
