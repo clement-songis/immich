@@ -47,6 +47,20 @@
         </SettingAccordion>
 
         <SettingAccordion
+          key="library-move-detection"
+          title={$t('admin.library_move_detection_settings')}
+          subtitle={$t('admin.library_move_detection_settings_description')}
+        >
+          <div class="ms-4 mt-4 flex flex-col gap-4">
+            <SettingSwitch
+              title={$t('admin.library_move_detection_enable_description')}
+              {disabled}
+              bind:checked={configToEdit.library.moveDetection.enabled}
+            />
+          </div>
+        </SettingAccordion>
+
+        <SettingAccordion
           key="library-scanning"
           title={$t('admin.library_scanning')}
           subtitle={$t('admin.library_scanning_description')}

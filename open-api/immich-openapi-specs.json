@@ -19786,6 +19786,9 @@
       },
       "AdminConfigLibraryDto": {
         "properties": {
+          "moveDetection": {
+            "$ref": "#/components/schemas/AdminConfigLibraryMoveDetectionDto"
+          },
           "scan": {
             "$ref": "#/components/schemas/AdminConfigLibraryScanDto"
           },
@@ -19794,8 +19797,21 @@
           }
         },
         "required": [
+          "moveDetection",
           "scan",
           "watch"
+        ],
+        "type": "object"
+      },
+      "AdminConfigLibraryMoveDetectionDto": {
+        "properties": {
+          "enabled": {
+            "description": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
         ],
         "type": "object"
       },
