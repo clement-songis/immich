@@ -458,6 +458,11 @@ export class LibraryService extends BaseService {
 
     await this.jobRepository.queue({ name: JobName.LibraryDeleteCheck, data: {} });
 
+    const { library } = await this.getConfig({ withCache: true });
+    if (library.internalSync.enabled) {
+      await this.jobRepository.queue({ name: JobName.InternalLibrarySync });
+    }
+
     const libraries = await this.libraryRepository.getAll(true);
 
     await this.jobRepository.queueAll(

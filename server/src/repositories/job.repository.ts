@@ -281,6 +281,12 @@ export class JobRepository {
       case JobName.DatabaseBackup: {
         return { deduplication: { id: JobName.DatabaseBackup } };
       }
+      case JobName.InternalLibrarySync: {
+        return { deduplication: { id: JobName.InternalLibrarySync } };
+      }
+      case JobName.InternalLibrarySyncFiles: {
+        return item.data.delay ? { delay: item.data.delay } : null;
+      }
       default: {
         return null;
       }

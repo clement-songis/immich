@@ -552,6 +552,51 @@ export class AssetRepository {
     return count;
   }
 
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async detachLivePhotoVideo(motionId: string): Promise<void> {
+    await this.db
+      .updateTable('asset')
+      .set({ livePhotoVideoId: null })
+      .where('livePhotoVideoId', '=', asUuid(motionId))
+      .execute();
+  }
+
+  @GenerateSql({ params: [DummyValue.STRING] })
+  getInternalByOriginalPath(originalPath: string) {
+    return this.db
+      .selectFrom('asset')
+      .leftJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+      .select([
+        'asset.id',
+        'asset.ownerId',
+        'asset.originalPath',
+        'asset.checksum',
+        'asset.status',
+        'asset.deletedAt',
+        'asset.fileModifiedAt',
+        'asset.livePhotoVideoId',
+        'asset.visibility',
+        'asset_exif.fileSizeInByte',
+      ])
+      .where('asset.libraryId', 'is', null)
+      .where('asset.originalPath', '=', originalPath)
+      .where('asset.status', '!=', AssetStatus.Deleted)
+      .limit(1)
+      .executeTakeFirst();
+  }
+
+  @GenerateSql({ params: [DummyValue.STRING], stream: true })
+  streamInternalUnderPath(folder: string) {
+    const prefix = `${folder.replaceAll(/[\\%_]/g, String.raw`\$&`)}/%`;
+    return this.db
+      .selectFrom('asset')
+      .select(['asset.originalPath', 'asset.status', 'asset.fileModifiedAt'])
+      .where('asset.libraryId', 'is', null)
+      .where('asset.originalPath', 'like', prefix)
+      .where('asset.status', '!=', AssetStatus.Deleted)
+      .stream();
+  }
+
   @GenerateSql()
   getFileSamples() {
     return this.db.selectFrom('asset_file').select(['assetId', 'path']).limit(sql.lit(3)).execute();

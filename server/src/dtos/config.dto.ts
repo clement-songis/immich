@@ -419,6 +419,9 @@ const AdminConfigSchemaWithVisibility = z
           })
           .meta({ id: 'AdminConfigLibraryScanDto' }),
         watch: z.object({ enabled: configBool.describe('Enabled') }).meta({ id: 'AdminConfigLibraryWatchDto' }),
+        internalSync: z
+          .object({ enabled: configBool.describe('Enabled') })
+          .meta({ id: 'AdminConfigLibraryInternalSyncDto' }),
       })
       .meta({ id: 'AdminConfigLibraryDto' }),
     notifications: z.object({ smtp: AdminConfigSmtpSchema }).meta({ id: 'AdminConfigNotificationsDto' }),
@@ -785,6 +788,9 @@ export const defaults = Object.freeze<SystemConfig>({
       cronExpression: CronExpression.EVERY_DAY_AT_MIDNIGHT,
     },
     watch: {
+      enabled: false,
+    },
+    internalSync: {
       enabled: false,
     },
   },

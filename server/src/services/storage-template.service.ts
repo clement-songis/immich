@@ -231,6 +231,11 @@ export class StorageTemplateService extends BaseService {
       return;
     }
 
+    const { library } = await this.getConfig({ withCache: true });
+    if (library.internalSync.enabled && StorageCore.isLibraryPath(asset.originalPath)) {
+      return;
+    }
+
     return this.databaseRepository.withLock(DatabaseLock.StorageTemplateMigration, async () => {
       const { id, originalPath, checksum, fileSizeInByte } = asset;
       const oldPath = originalPath;

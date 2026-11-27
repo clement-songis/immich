@@ -251,6 +251,47 @@ from
 where
   "livePhotoVideoId" = $1::uuid
 
+-- AssetRepository.detachLivePhotoVideo
+update "asset"
+set
+  "livePhotoVideoId" = $1
+where
+  "livePhotoVideoId" = $2::uuid
+
+-- AssetRepository.getInternalByOriginalPath
+select
+  "asset"."id",
+  "asset"."ownerId",
+  "asset"."originalPath",
+  "asset"."checksum",
+  "asset"."status",
+  "asset"."deletedAt",
+  "asset"."fileModifiedAt",
+  "asset"."livePhotoVideoId",
+  "asset"."visibility",
+  "asset_exif"."fileSizeInByte"
+from
+  "asset"
+  left join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
+where
+  "asset"."libraryId" is null
+  and "asset"."originalPath" = $1
+  and "asset"."status" != $2
+limit
+  $3
+
+-- AssetRepository.streamInternalUnderPath
+select
+  "asset"."originalPath",
+  "asset"."status",
+  "asset"."fileModifiedAt"
+from
+  "asset"
+where
+  "asset"."libraryId" is null
+  and "asset"."originalPath" like $1
+  and "asset"."status" != $2
+
 -- AssetRepository.getFileSamples
 select
   "assetId",

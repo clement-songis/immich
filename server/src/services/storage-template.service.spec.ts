@@ -697,6 +697,73 @@ describe(StorageTemplateService.name, () => {
       expect(mocks.asset.update).toHaveBeenCalledWith({ id: asset.id, originalPath: newPath });
     });
 
+    it('should leave library files alone when internal library sync is enabled', async () => {
+      const asset = AssetFactory.from({ originalPath: '/data/library/user-id/Holidays/IMG_123.jpg' }).exif().build();
+      mocks.systemMetadata.get.mockResolvedValue({
+        storageTemplate: { enabled: true },
+        library: { internalSync: { enabled: true } },
+      });
+      mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(asset)]));
+      mocks.user.getList.mockResolvedValue([userStub.user1]);
+
+      await sut.handleMigration();
+
+      expect(mocks.move.create).not.toHaveBeenCalled();
+      expect(mocks.storage.rename).not.toHaveBeenCalled();
+      expect(mocks.asset.update).not.toHaveBeenCalled();
+    });
+
+    it('should still file uploads when internal library sync is enabled', async () => {
+      const asset = AssetFactory.from({
+        originalPath: '/data/upload/user-id/ab/cd/IMG_123.jpg',
+        fileCreatedAt: new Date('2022-06-19T23:41:36.910Z'),
+      })
+        .exif()
+        .build();
+      const newPath = `/data/library/${asset.ownerId}/2022/2022-06-19/${asset.originalFileName}`;
+      mocks.systemMetadata.get.mockResolvedValue({
+        storageTemplate: { enabled: true },
+        library: { internalSync: { enabled: true } },
+      });
+      mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(asset)]));
+      mocks.user.getList.mockResolvedValue([userStub.user1]);
+      mocks.move.create.mockResolvedValue({
+        id: '123',
+        entityId: asset.id,
+        pathType: AssetPathType.Original,
+        oldPath: asset.originalPath,
+        newPath,
+      });
+
+      await sut.handleMigration();
+
+      expect(mocks.storage.rename).toHaveBeenCalledWith(asset.originalPath, newPath);
+      expect(mocks.asset.update).toHaveBeenCalledWith({ id: asset.id, originalPath: newPath });
+    });
+
+    it('should re-file library files when internal library sync is disabled', async () => {
+      const asset = AssetFactory.from({
+        originalPath: '/data/library/user-id/Holidays/IMG_123.jpg',
+        fileCreatedAt: new Date('2022-06-19T23:41:36.910Z'),
+      })
+        .exif()
+        .build();
+      const newPath = `/data/library/${asset.ownerId}/2022/2022-06-19/${asset.originalFileName}`;
+      mocks.assetJob.streamForStorageTemplateJob.mockReturnValue(makeStream([getForStorageTemplate(asset)]));
+      mocks.user.getList.mockResolvedValue([userStub.user1]);
+      mocks.move.create.mockResolvedValue({
+        id: '123',
+        entityId: asset.id,
+        pathType: AssetPathType.Original,
+        oldPath: asset.originalPath,
+        newPath,
+      });
+
+      await sut.handleMigration();
+
+      expect(mocks.storage.rename).toHaveBeenCalledWith(asset.originalPath, newPath);
+    });
+
     it('should use the user storage label', async () => {
       const user = UserFactory.create({ storageLabel: 'label-1' });
       const asset = AssetFactory.from({

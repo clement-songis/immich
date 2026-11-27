@@ -922,6 +922,8 @@ export enum JobName {
   LibrarySyncFilesQueueAll = 'LibrarySyncFilesQueueAll',
   LibrarySyncFiles = 'LibrarySyncFiles',
   LibraryScanQueueAll = 'LibraryScanQueueAll',
+  InternalLibrarySync = 'InternalLibrarySync',
+  InternalLibrarySyncFiles = 'InternalLibrarySyncFiles',
 
   HlsSessionCleanup = 'HlsSessionCleanup',
 
@@ -1034,6 +1036,7 @@ export enum DatabaseLock {
   HlsSessionCleanup = 850,
   FacialRecognition = 900,
   DuplicateDetection = 1000,
+  InternalLibrarySync = 1338,
 }
 
 export enum MaintenanceAction {
